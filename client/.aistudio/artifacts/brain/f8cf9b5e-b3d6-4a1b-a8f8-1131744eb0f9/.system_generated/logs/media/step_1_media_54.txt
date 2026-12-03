@@ -1,0 +1,741 @@
+Unilink React Frontend - Agent Task Prompts
+This is 28 self-contained prompts for building the Unilink Telegram Mini App in React from your Stitch designs, using AI agents that have no access to Stitch, Figma, your backend or any MCP server.
+How this works
+Every agent works only from files inside the frontend repo. So the plan is:
+You export the Stitch designs and save a few docs into the repo (Step 0).
+Agent 1 reads those exports and writes a precise UI spec (Task 1). Agent 2 turns it into an architecture plan (Task 2). Neither writes app code.
+Every later agent reads the spec, the plan, the API contract and the progress log, builds exactly one task, runs the tests, and writes a handoff note.
+The backend is replaced by mock API responses (MSW), so npm run dev:mock works for every agent with no server.
+Tasks 1-18 build the v1 app. Tasks 19-28 add v1.1, v1.2 and v1.3 features, so stop after Task 18 if you want only v1.
+Step 0 - Prepare the repo (you do this, no agent)
+Create a new repo unilink-app (separate from the backend). Make these folders and files:
+design/screens/ for PNG exports
+design/code/ for HTML/CSS exports
+design/STYLE_BLOCK.md (paste the final Style Block from your Stitch docs)
+design/MANIFEST.md (table described below)
+docs/BRIEF.md (the Frontend Project Brief below)
+docs/API_CONTRACT.md (the API Contract below)
+docs/PROGRESS.md (empty file with the heading # Progress log)
+docs/OPEN_QUESTIONS.md (empty file with the heading # Open questions)
+Export every Stitch screen you made. For each frame save a PNG at 390 px width (1x). Name files like v1_05_discover-list_light.png, using the pattern <version>_<screen number>_<screen name>_<light or dark>.png (for example v1.3_B4a_photo-rejected-clear-face_light.png). Do light first; dark mode later.
+If Stitch lets you copy or export the generated code (HTML/CSS or Tailwind), save it in design/code/ with the same file name and .html. This makes the spec much more exact. If you can only get images, PNGs alone are enough.
+Fill design/MANIFEST.md with one row per file: file | version | screen | state | notes. Example: v1_05_discover-list_light.png | v1 | Discover | list with liked card | tab bar visible.
+Copy the Brief and the Contract below into their files, then commit everything.
+Rule of thumb: if it is not in the repo, the agents cannot see it.
+Frontend Project Brief (save as docs/BRIEF.md and paste once per chat)
+FRONTEND PROJECT BRIEF
+
+I am building the React frontend (a Telegram Mini App) for Unilink, a matching app for university students. The backend is a separate Flask API you cannot reach. You also cannot access Stitch, Figma or any MCP server. Your ONLY sources of truth are files in this repository:
+- docs/BRIEF.md (this file)
+- docs/API_CONTRACT.md (every endpoint and response)
+- docs/UI_SPEC.md (design tokens, components, screens, copy) - created in Task 1
+- docs/ARCHITECTURE.md (folders, routes, data plan) - created in Task 2
+- design/ (PNG and HTML exports of the designs, design/MANIFEST.md, design/STYLE_BLOCK.md)
+- docs/PROGRESS.md (what earlier agents finished) and docs/OPEN_QUESTIONS.md
+
+STACK (do not substitute): React 18, TypeScript (strict), Vite, Tailwind CSS 3.4, React Router 6, TanStack Query 5, react-hook-form with zod, lucide-react (icons), @fontsource/nunito (font, bundled locally, no CDN), clsx. Tests: Vitest, React Testing Library, MSW 2. No other UI libraries (no MUI, Chakra, shadcn packages). Ask before adding ANY dependency.
+
+APP SHAPE: runs inside Telegram's in-app browser on phones (360-430 px wide). Light and dark follow Telegram's theme but use the Unilink brand palette. English only.
+
+RULES (never break these):
+1. Styling and text come ONLY from docs/UI_SPEC.md and design/. If something is missing or unclear, write it in docs/OPEN_QUESTIONS.md, choose the most conservative option, and continue. Never invent screens or features.
+2. All server calls live in src/api/. Components never call fetch directly.
+3. Use field names exactly as written in docs/API_CONTRACT.md.
+4. The UI is not security. Disable or hide things for UX only; the server enforces every rule.
+5. Keep the login token in memory only. Never in localStorage, sessionStorage, cookies or URLs.
+6. Never log tokens, Telegram initData, emails or usernames.
+7. Never use photos of real people. Mocks and tests use a gray silhouette placeholder.
+8. Mobile first. Respect safe-area insets. Tap targets are at least 44 px.
+9. Every screen has loading, empty and error states, and tests.
+10. 'npm run dev:mock' must always work with no backend (MSW mocks for every endpoint you use).
+
+HOW TO ANSWER, EVERY TIME:
+1. Do ONLY the task I paste. Do not start the next task or add extras.
+2. Start by listing the files you read, then give a 3-5 line plan.
+3. List every file you create or change with its full path, then give full file contents (no '...' placeholders) or exact before/after for small edits.
+4. Run and show the results of: npm run lint, npm run typecheck, npm run test. They must pass.
+5. End with a 'Done when' checklist, then APPEND a handoff entry to docs/PROGRESS.md: task number, what was built, files added, decisions made, anything the next agent must know.
+6. If the task cannot be done as written, say exactly why and stop.
+
+Reply 'Ready' and wait for my task.
+API Contract (save as docs/API_CONTRACT.md)
+UNILINK API CONTRACT (frontend view)
+
+Base URL: VITE_API_URL. All bodies are JSON. Protected routes need the header 'Authorization: Bearer <token>'. Field names are exactly as written.
+
+GLOBAL ERRORS
+401 {error:'unauthorized'} -> session expired: sign in again with Telegram initData; if that fails show 'Session expired'.
+403 {error:'account_disabled'} -> show 'Account unavailable'.
+404 {error:'not_found'} -> generic: the thing is no longer available (never explain why).
+400 {error:<code>, details?} -> validation problem. 429 {error:'rate_limited'} with header Retry-After (seconds).
+Network failure -> 'No connection' state.
+
+=== v1 ===
+POST /auth/telegram  body {init_data} -> 200 {token, user:{id, nickname, gender, profile_complete}} | 401 {error:'invalid_init_data'} | 403
+GET /me -> {nickname, gender, real_name, department, profile_complete} (null until set)
+POST /profile  body: any of {nickname 2-30 chars, real_name 1-100, department 1-100, gender 'male'|'female'}. Gender can be set once; later changes are silently ignored. -> 200 same shape as /me | 400
+GET /browse -> 200 [{id, nickname, created_at}] (max 20, newest first) | 400 {error:'complete_profile_first'}
+POST /like  body {to_user_id} -> 200 {matched: boolean, match_id: string|null} | 404 | 400
+GET /matches -> 200 [{match_id, matched_at, other_user:{id, nickname}, i_shared_contact: boolean, they_shared_contact: boolean}]
+GET /match/{match_id}/profile -> 200 {nickname, gender, real_name, department, i_shared_contact} plus EXACTLY ONE of: telegram_username (both shared) | has_shared_contact:false | contact_unavailable:true. | 404
+POST /match/{match_id}/share-contact -> 200 {i_shared_contact:true, they_shared_contact: boolean} | 404
+POST /unmatch  body {match_id} -> 204 | 404
+POST /block  body {blocked_id} -> 204 | 400 | 404
+POST /report  body {reported_id, reason 1-1000 chars} -> 201 | 400 | 404
+
+=== v1.1 (adds) ===
+GET /keywords -> {categories:[{category, keywords:[{id, name}]}]}  (80 keywords, 8 categories)
+POST /profile/keywords  body {keyword_ids:number[] (5-10, no duplicates)} -> 200 {keyword_ids} | 400 {error:'keyword_count_out_of_range'|'duplicate_keyword_ids'|'unknown_keyword_id'}
+POST /photo/upload-signature -> 200 {signature, timestamp, api_key, cloud_name, folder, type, allowed_formats, upload_url}
+  The client uploads the image straight to upload_url as multipart form fields: file, api_key, timestamp, signature, folder, type, allowed_formats (values exactly as returned). Cloudinary responds with JSON containing public_id.
+POST /photo/confirm  body {public_id} -> 200 {photo_set:true} | 400 {error:'invalid_public_id'|'photo_not_found'}
+GET /me adds: has_photo, keyword_ids:number[], keyword_count
+GET /browse items add: shared_count:number, shared_keywords:string[]
+GET /match/{id}/profile adds: photo_url (string|null), shared interests are NOT returned (compute 'You both like' by intersecting your own keywords with the other person's shared list if provided; otherwise hide that card and log an open question)
+profile_complete now also requires a photo and >= 5 keywords.
+
+=== v1.2 (adds) ===
+POST /like extra errors: 429 {error:'daily_like_limit_reached', limit, resets_at (ISO 8601 UTC)} | 403 {error:'email_not_verified'}
+POST /pass  body {to_user_id} -> 204 | 404 | 400
+POST /auth/google-link  body {id_token} -> 200 {email_verified:true} | 400 {error:'invalid_google_token'} | 409 {error:'google_account_already_used'|'already_linked'}
+GET /me adds: email_verified:boolean, likes_remaining_today:number
+Any route may return 429 {error:'rate_limited'} with Retry-After.
+
+=== v1.3 (adds) ===
+POST /events/ticket -> 200 {ticket, expires_in}.  GET /events?ticket=<ticket> is a Server-Sent Events stream (EventSource). First message: event 'ready'. Events, each with JSON data: 'match_created' {match_id}, 'contact_shared' {match_id}, 'unmatched' {match_id}, 'photo_reviewed' {status:'approved'|'rejected'}. Events are NOT replayed: on every (re)connect refetch /matches and /me.
+GET /me adds: photo_status:'none'|'pending'|'approved'|'rejected', photo_reject_reason:null|'not_a_face'|'explicit'|'other'
+GET /match/{id}/profile: photo_url becomes a relative path '/photo/view?t=<ticket>' (prefix with the API base URL) plus photo_expires_in (seconds); null when no approved photo. If an image request returns 404 the ticket expired: refetch the profile.
+Admin only: GET /admin/photos/pending -> [{user_id, nickname, photo_submitted_at, view_url}]; POST /admin/photos/review {user_id, decision:'approve'|'reject', reason?:'not_a_face'|'explicit'|'other'} -> 200 | 409 {error:'not_pending'}; GET /admin/reports?status=open|resolved -> [{id, reporter_id, reported_id, reason, status, created_at}]; POST /admin/resolve-report {report_id}; POST /admin/ban-user {user_id}; GET /admin/users/{id} -> {id, nickname, real_name, department, gender, telegram_username, status, verification_level, email_verified, flagged_at, signup_ip, created_at, open_reports_against, reports_filed, active_matches}; POST /admin/set-verification-level {user_id, verification_level:'basic'|'google'|'id'}; GET /admin/users?signup_ip=<ip> -> [{id, nickname, status, created_at}].
+
+=== BACKEND ADDITIONS THE DESIGNS ASSUME (not in the backend prompts yet) ===
+A. verification_level ('basic'|'google'|'id') on GET /me, on /browse items, on /matches other_user, and on /match/{id}/profile (for the badges).
+B. likes_resets_at (ISO) on GET /me (for the 'refills in 6h 20m' countdown).
+C. is_admin:boolean on GET /me (to show the admin entry).
+D. reporter_nickname and reported_nickname on GET /admin/reports items.
+E. A way to know a match is 'new' (for example viewed:boolean on /matches items). Until then the UI treats a match as new if it was made in the last 24 hours and has not been opened in this session.
+F. A way to show the user's OWN photo (for example my_photo_url on GET /me), because the backend never returns the raw photo id; until it exists the Profile tab shows the gray silhouette with a small check when has_photo is true. Until these exist, the mocks include them and the UI must tolerate their absence (treat missing as basic / no countdown / not admin / no own photo).
+Working with several agents
+Use one agent chat per task and one git branch per task (task-07-api-layer). Merge when its checklist passes.
+Start every chat with: (1) paste the Brief, (2) tell the agent to read docs/PROGRESS.md, then (3) paste the task prompt.
+If two tasks do not depend on each other you can run them in parallel on different branches. The plan in Task 2 marks which can run in parallel.
+If an agent gets stuck, paste the full error and the file, and say 'fix only this'.
+
+Phase 1 - Understand the design (no code)
+Task 1 of 28 - Write the UI spec from the design exports
+TASK 1 of 28: Write docs/UI_SPEC.md from the design exports (NO code)
+
+READ FIRST: docs/BRIEF.md, design/STYLE_BLOCK.md, design/MANIFEST.md, every PNG in design/screens and every HTML file in design/code (all versions in the manifest: v1, v1.1, v1.2 and v1.3).
+
+GOAL: Produce a specification so precise that a different agent, who can never see the designs, can build pixel-faithful screens from your document alone. This document is the only bridge between the design and the code.
+
+REQUIREMENTS: create docs/UI_SPEC.md with these numbered sections.
+1. DESIGN TOKENS. Light and dark colors with hex values (page, card, primary, soft fill, blush, soft blush fill and text, mint, soft mint fill, danger, text, muted text, borders), type scale (size, weight, line height for each style such as screen title, card title, body, label, caption, button), spacing scale, radii, shadows, gradients. If HTML exports exist, copy exact values from their classes and styles. If you only have images, estimate and mark each estimate with a leading '~'.
+2. LAYOUT RULES. Viewport 390 x 844, page padding, the 56 px space reserved for Telegram's header, bottom tab bar height, sticky bottom button behavior, scroll behavior, safe-area handling.
+3. COMPONENT INVENTORY. For each reusable piece (button variants, input, dropdown, selectable card, chip, pill, avatar, status chip, card, list row, progress steps, reveal ladder, tab bar, bottom sheet, toast, banner, empty state, skeleton): anatomy, exact sizes, every variant and state (default, pressed, disabled, selected, error), and which screens use it.
+4. SCREEN INVENTORY. One entry per manifest file, tagged with its version (v1, v1.1, v1.2 or v1.3): purpose, layout from top to bottom, EXACT on-screen text, components used, states shown, interactions (what each tap does and where it navigates), and which API fields feed it (field names from docs/API_CONTRACT.md).
+5. NAVIGATION MAP. Which screens are tabs, which are pushed screens, which are overlays or sheets, and where Telegram's back button should appear.
+6. COPY DECK. Every string, grouped by screen, with placeholders in braces like {nickname}.
+7. MOTION. Animations visible or implied (confetti, shimmer, transitions). Propose subtle defaults and label them 'PROPOSED'.
+8. AMBIGUITIES. A numbered list of everything you could not determine, each with your proposed default. Do NOT guess silently.
+9. VERSION MAP. A table of which screens, components and tokens belong to v1, v1.1, v1.2 and v1.3, so later tasks build them in order.
+
+RULES: Quote text exactly as it appears. If you cannot view images, say so at the top and rely on the HTML exports and text, marking visual details 'UNVERIFIED'. Do not write any application code in this task.
+
+ACCEPTANCE: every file in design/MANIFEST.md appears in section 4; section 1 has hex values for every token; the ambiguities list exists. Then append a handoff entry to docs/PROGRESS.md.
+Your checklist: open docs/UI_SPEC.md and compare three screens against the PNGs. If a screen's text or layout is wrong, ask the agent to fix only that screen. Answer the ambiguity list in docs/OPEN_QUESTIONS.md before Task 3.
+Task 2 of 28 - Architecture and component plan
+TASK 2 of 28: Write docs/ARCHITECTURE.md (NO application code)
+
+READ FIRST: docs/BRIEF.md, docs/API_CONTRACT.md, docs/UI_SPEC.md, docs/OPEN_QUESTIONS.md, docs/PROGRESS.md.
+
+GOAL: A build plan that later agents follow so the codebase stays consistent, even though different agents build different tasks.
+
+REQUIREMENTS: create docs/ARCHITECTURE.md containing:
+1. FOLDER TREE for src/: app (providers, router), api (client, endpoints, types, mocks), components/ui (primitives), components/features (screen-specific), screens, hooks, lib (telegram, format, theme), styles, test.
+2. ROUTE TABLE: path, screen component, access guard (public, needs session, needs complete profile), whether the tab bar shows, whether Telegram's BackButton shows, and what it does.
+3. COMPONENT CATALOG: each primitive and feature component with its TypeScript props signature (types only), variants and states, copied from the UI spec. No implementation.
+4. DATA PLAN: one TanStack Query hook per endpoint with its query key, stale time, and which mutations invalidate which queries (for example a like invalidates the browse list and matches).
+5. STATE PLAN: what is server state (Query), what is local UI state, and what lives in context (session, theme, toasts). Confirm the token stays in memory only.
+6. FORM SCHEMAS: a zod schema for every form (nickname, real name, department, gender, report reason) with the exact rules from docs/API_CONTRACT.md.
+7. ERROR MATRIX: each HTTP status and network failure mapped to the exact screen, toast or inline message from the UI spec.
+8. TEST PLAN: for each of Tasks 3-18, the tests that must exist.
+9. DEPENDENCY GRAPH of Tasks 3-18, marking which tasks can run in parallel on separate branches.
+10. DECISIONS FOR ME TO APPROVE: a short list of choices you made that I should check.
+
+RULES: Stay inside the stack in docs/BRIEF.md. Do not invent screens. Do not write implementation code.
+
+ACCEPTANCE: every v1 screen in docs/UI_SPEC.md maps to a route and a task (later-version screens are listed in a 'Later versions' table with their planned routes); every API endpoint in the v1 section of the contract has a hook and a mock listed. Then append a handoff entry to docs/PROGRESS.md.
+Your checklist: read section 10 (decisions to approve) and the dependency graph. Fix anything you disagree with before any code is written.
+
+Phase 2 - Foundation (code starts here)
+Task 3 of 28 - Project scaffold
+TASK 3 of 28: Scaffold the project
+
+READ FIRST: docs/BRIEF.md, docs/ARCHITECTURE.md (folder tree and scripts), docs/PROGRESS.md.
+
+GOAL: A clean, working Vite + React + TypeScript + Tailwind project with linting and tests, ready for features. Do not remove the existing design/ and docs/ folders.
+
+REQUIREMENTS:
+1. Create the Vite React-TS app in the repo root. Install exactly the dependencies listed in docs/BRIEF.md (runtime: react, react-dom, react-router-dom, @tanstack/react-query, react-hook-form, zod, @hookform/resolvers, lucide-react, @fontsource/nunito, clsx; dev: tailwindcss@3.4, postcss, autoprefixer, typescript, vitest, jsdom, @testing-library/react, @testing-library/jest-dom, @testing-library/user-event, msw@2, eslint with typescript-eslint and react-hooks plugins, prettier).
+2. javaScript strict mode, with the path alias '@/' pointing to src/.
+3. package.json scripts: dev, dev:mock (sets VITE_USE_MOCKS=true), build, preview, lint, typecheck (tsc --noEmit), test (vitest run), test:watch.
+4. Vitest configured with jsdom and a setup file that loads jest-dom matchers. Leave a clearly marked placeholder where MSW server start/stop will be added in Task 7.
+5. Create the src/ folder tree from docs/ARCHITECTURE.md (use .gitkeep in empty folders).
+6. .env.example with VITE_API_URL, VITE_USE_MOCKS (false), VITE_MOCK_TELEGRAM (false). Add .env to .gitignore.
+7. index.html: viewport meta 'width=device-width, initial-scale=1, viewport-fit=cover', title 'Unilink', and the Telegram script tag https://telegram.org/js/telegram-web-app.js placed BEFORE the app script.
+8. A trivial App that renders 'Unilink' plus one passing test, to prove the pipeline works.
+9. A short README with every command.
+
+ACCEPTANCE: npm run dev serves the page; npm run lint, typecheck, test and build all pass.
+
+OUT OF SCOPE: design tokens, components, routing. Stop after this task.
+Task 4 of 28 - Design tokens and theming
+TASK 4 of 28: Design tokens, fonts and light/dark theming
+
+READ FIRST: docs/BRIEF.md, docs/UI_SPEC.md sections 1 and 2, docs/ARCHITECTURE.md, docs/PROGRESS.md.
+
+GOAL: Turn the spec's tokens into Tailwind and CSS variables so every later component is styled from tokens only. No hard-coded hex values will appear in components.
+
+REQUIREMENTS:
+1. Create src/styles/tokens.css with CSS variables for EVERY token in UI_SPEC section 1: a light set on :root and a dark set under [data-theme='dark']. Store colors as space-separated RGB channels so Tailwind opacity utilities work (for example --color-primary: 139 124 246).
+2. Configure tailwind.config.ts: colors reference the variables (rgb(var(--color-primary) / <alpha-value>)); fontFamily Nunito; the radii, shadows, font sizes (with line height and weight) and spacing named exactly as in the spec. Add Tailwind utilities for the gradients in the spec.
+3. Import @fontsource/nunito weights used in the spec (for example 400, 600, 700, 800) from the entry file. No external font CDNs.
+4. Global base styles: page background and text from tokens, Nunito, antialiasing, no tap highlight, overscroll-behavior none, and safe-area variables --safe-top, --safe-right, --safe-bottom, --safe-left from env(safe-area-inset-*). Add a utility for the 56 px area reserved for Telegram's header.
+5. Create src/lib/theme.ts with applyTheme(scheme: 'light' | 'dark') (sets data-theme on <html>) and a useTheme hook that follows a color scheme passed in, falling back to prefers-color-scheme. (Task 6 connects it to Telegram.)
+6. Create a dev-only route /dev/tokens (only when import.meta.env.DEV) that shows every color swatch, the type scale, radii and shadows, with a light/dark toggle.
+7. Tests: applyTheme sets the attribute; a test that reads tokens.css and asserts every color token exists in BOTH the light and dark sets.
+8. In your handoff entry, include a table of token name to hex value (light and dark) so the next agents can verify it.
+
+ACCEPTANCE: /dev/tokens matches the spec in both modes; lint, typecheck, test pass.
+
+OUT OF SCOPE: components. Stop after this task.
+Task 5 of 28 - UI primitives and the dev gallery
+TASK 5 of 28: Reusable UI primitives
+
+READ FIRST: docs/BRIEF.md, docs/UI_SPEC.md sections 3 and 7, docs/ARCHITECTURE.md (component catalog), docs/PROGRESS.md.
+
+GOAL: Build every shared visual component exactly as the spec describes, so screens become simple assembly.
+
+REQUIREMENTS: in src/components/ui/, using only tokens (Task 4) and Tailwind:
+1. Button (variants primary, secondary, destructive, ghost; loading and disabled states; fullWidth; pill shape; 52 px height as in the spec).
+2. IconButton (round, 44 px minimum: used for Like; variants for default, liked and disabled).
+3. TextInput (label, helper text, error text, character counter) and Select (labelled, styled to match the spec; use a native select underneath for reliable mobile behavior unless the spec shows a custom list).
+4. SelectableCard (for gender), Chip, Pill (status variants for 'New', 'Waiting for them', 'Your turn', 'Contact shared'), Avatar (gradient background chosen deterministically from the nickname, plus an emoji or initial; sizes from the spec), Card, ListRow, InfoNote.
+5. ProgressSteps (N of M pill segments) and the RevealLadder component in its full vertical and compact horizontal forms.
+6. BottomSheet (modal dialog with backdrop, drag-handle look, closes on backdrop tap and Escape, traps focus, restores focus, safe-area padding, role='dialog', aria-modal).
+7. Toast system: ToastProvider, useToast(), auto-dismiss, aria-live='polite'.
+8. Banner (slide-down live banner), Skeleton, Spinner, EmptyState (slot for an illustration).
+9. Simple inline-SVG illustration components in src/components/illustrations (sleepy cloud, bumping hearts, half-finished heart, hourglass-style shapes) using the palette. They may be simplified; mark them 'SIMPLIFIED' in a comment.
+10. A dev-only gallery at /dev/gallery that shows every component in every variant and state, with a light/dark toggle.
+11. Tests (React Testing Library): each variant renders; disabled and loading buttons are not clickable; the sheet closes on Escape and returns focus; the toast announces and auto-dismisses; Avatar color is deterministic for the same nickname.
+
+RULES: no hard-coded colors; every interactive element is keyboard accessible with a visible focus style; components accept className for layout only.
+
+ACCEPTANCE: gallery matches docs/UI_SPEC.md and the PNGs; lint, typecheck, test pass.
+
+OUT OF SCOPE: tab bar, screens, API. Stop after this task.
+Task 6 of 28 - Telegram Mini App wrapper
+TASK 6 of 28: Telegram integration layer
+
+READ FIRST: docs/BRIEF.md, docs/UI_SPEC.md sections 2 and 5, docs/ARCHITECTURE.md, docs/PROGRESS.md.
+
+GOAL: One safe, typed wrapper around Telegram's WebApp object so no other file touches window.Telegram directly. It must also work in a normal browser for development.
+
+REQUIREMENTS: create src/lib/telegram/ with:
+1. Minimal Javascript declarations for window.Telegram.WebApp: initData, colorScheme, themeParams, ready(), expand(), BackButton (show, hide, onClick, offClick), HapticFeedback (impactOccurred, notificationOccurred), openTelegramLink, openLink, onEvent and offEvent for 'themeChanged' and 'viewportChanged', isVersionAtLeast, safe-area insets if present, and disableVerticalSwipes if present. Feature-detect everything with optional chaining; older Telegram versions must not crash.
+2. Mock mode. When VITE_MOCK_TELEGRAM is true, or when in DEV and no Telegram object exists, install a fake WebApp with initData 'mock_init_data=1' and a colorScheme taken from prefers-color-scheme. In production with no Telegram object, isTelegram is false.
+3. Hooks: useTelegram() returning {isTelegram, initData, colorScheme, haptic(type), openTelegramLink(url), openLink(url)}; useBackButton(handler | null) that shows the Telegram back button while a handler is set and ALWAYS cleans up on unmount; useSafeArea() that writes the safe-area CSS variables.
+4. A bootstrap function that calls ready() and expand() once at startup, and connects useTheme (Task 4) to Telegram's colorScheme including live 'themeChanged' updates.
+5. Haptics are called with tap feedback on Like and success feedback on match (the screens will call them later); they are silent no-ops when unavailable.
+6. Tests with a fake WebApp: initData is read; BackButton handlers are registered and removed; missing features do not throw; theme changes propagate.
+
+RULES: never log initData. No other file may reference window.Telegram.
+
+ACCEPTANCE: a dev-only /dev/telegram page shows the detected values (without printing initData); lint, typecheck, test pass.
+
+OUT OF SCOPE: login. Stop after this task.
+Task 7 of 28 - API layer and mock backend (MSW)
+TASK 7 of 28: API client, typed endpoints, query hooks and a mock server
+
+READ FIRST: docs/BRIEF.md, docs/API_CONTRACT.md (v1 section), docs/ARCHITECTURE.md (data plan and error matrix), docs/PROGRESS.md.
+
+GOAL: Everything that talks to the server lives in src/api/, and a complete fake backend lets every later agent develop and test with no real server.
+
+REQUIREMENTS:
+1. src/api/session.ts: an in-memory token store (get, set, clear, subscribe). Never touch localStorage or sessionStorage.
+2. src/api/client.ts: apiFetch<T>(path, {method, body, signal}). Base URL from VITE_API_URL; adds the Authorization header; sends and parses JSON; handles 204; 15-second timeout through AbortController; throws ApiError {status, code, details, retryAfter} for HTTP errors and NetworkError for failures; on 401 calls a registered onUnauthorized handler, once at a time (single-flight). Task 8 registers that handler.
+3. src/api/types.ts: types for every v1 request and response, using the exact field names in the contract.
+4. src/api/endpoints.ts: one function per v1 endpoint. src/api/queries.ts: TanStack Query hooks and mutations with the keys, stale times and invalidation rules from ARCHITECTURE.md.
+5. src/api/mocks/: MSW handlers for EVERY v1 endpoint backed by a small in-memory fake database. Seed 12 browse candidates (varied nicknames, created_at dates), and matches covering all four chip states. Behavior: liking a candidate named 'Luna' creates a match so the celebration can be tested; share-contact flows through waiting, your turn and unlocked; unmatch, block and report remove the match; the mock enforces the contract's validation (nickname length, reason length, gender set once).
+6. A dev scenario switch: window.__mock.set('offline' | 'expired' | 'disabled' | 'empty' | 'normal') to force global states.
+7. Start the browser worker in src/main.tsx only when VITE_USE_MOCKS is true. Wire the MSW node server into the Vitest setup file (replace the Task 3 placeholder).
+8. Tests: the client adds the header, maps errors to ApiError, handles 204, single-flights 401 handling, and times out; each hook works against the mocks.
+
+RULES: components never import from src/api/endpoints directly; they use the query hooks.
+
+ACCEPTANCE: npm run dev:mock runs; each endpoint is reachable through a hook in a throwaway dev page /dev/api; lint, typecheck, test pass.
+
+OUT OF SCOPE: login flow and screens. Stop after this task.
+Task 8 of 28 - Session, login and route guards
+TASK 8 of 28: Authentication state and guards
+
+READ FIRST: docs/BRIEF.md, docs/API_CONTRACT.md, docs/UI_SPEC.md sections 4 and 5, docs/ARCHITECTURE.md (route table, error matrix), docs/PROGRESS.md.
+
+GOAL: The app signs in with Telegram automatically and always knows which of its global states it is in.
+
+REQUIREMENTS:
+1. AuthProvider and useSession() in src/app/. On startup: if not in Telegram, state 'not-telegram'. Otherwise POST /auth/telegram with initData, store the token in memory with session.ts, and keep the returned user.
+2. States: 'loading', 'ready', 'needs-setup' (profile_complete is false), 'offline' (NetworkError, with a retry function), 'expired' (401 that a silent re-login could not fix), 'disabled' (403). Expose retry() and signOut().
+3. Register the client's onUnauthorized handler: attempt exactly ONE silent re-login with initData. If it fails, switch to 'expired'.
+4. The source of truth for profile_complete after login is GET /me; expose refreshMe().
+5. Guards for the router: RequireSession, RequireCompleteProfile (redirects to /setup) and RedirectIfComplete (redirects /setup to /discover).
+6. Render a minimal placeholder SystemState component for each global state (the real designs arrive in Task 16). Keep its props ready for that.
+7. Tests with MSW: success; needs-setup; invalid initData; 403; network failure then retry; 401 then silent re-login success; 401 then failure; each guard's redirects.
+
+RULES: never persist the token; never log initData or the token.
+
+ACCEPTANCE: switching window.__mock scenarios in the browser moves the app between states; lint, typecheck, test pass.
+
+OUT OF SCOPE: the real splash and setup screens. Stop after this task.
+Task 9 of 28 - App shell, router and tab bar
+TASK 9 of 28: Layouts, routing, tab bar and error boundary
+
+READ FIRST: docs/BRIEF.md, docs/UI_SPEC.md (tab bar, layout rules, navigation map), docs/ARCHITECTURE.md (route table), docs/PROGRESS.md.
+
+GOAL: The skeleton every screen plugs into: providers, routes, tab layout, stack layout and Telegram's back button.
+
+REQUIREMENTS:
+1. Compose providers in src/app/: QueryClient (no retries on 4xx; one retry on network errors), AuthProvider, ToastProvider, Router (createBrowserRouter) and the theme/Telegram bootstrap.
+2. TabLayout with the bottom TabBar (Discover, Matches, Profile) exactly as the spec shows: rounded line icons, the active tab with a soft lavender pill, a small blush dot on Matches when asked via a prop. Includes bottom safe-area padding. The top 56 px space for Telegram's header is applied by the layout.
+3. StackLayout (no tab bar) for detail screens and setup. Use useBackButton so Telegram's back button appears on stack routes and returns to the previous route; it is hidden on the three tab roots.
+4. All routes from ARCHITECTURE.md exist as placeholder screens (a title only), with their guards. Unknown paths redirect to /discover.
+5. An ErrorBoundary with a friendly fallback using the 'Something went wrong' style from the spec (or the closest spec screen) and a 'Reload' button.
+6. Scroll restoration for the tab roots.
+7. Tests: tab navigation; the tab bar is hidden on stack routes; the back button is shown or hidden correctly; guards redirect; the error boundary catches a thrown error.
+
+ACCEPTANCE: in dev:mock you can move through every placeholder route; the tab bar matches the PNG; lint, typecheck, test pass.
+
+OUT OF SCOPE: real screens. Stop after this task.
+
+Phase 3 - Build the v1 screens
+Task 10 of 28 - Splash and the setup wizard
+TASK 10 of 28: Launch splash and profile setup (v1: 3 steps)
+
+READ FIRST: docs/BRIEF.md, docs/API_CONTRACT.md (POST /profile), docs/UI_SPEC.md (launch, setup steps 1-3), docs/ARCHITECTURE.md (form schemas), docs/PROGRESS.md. Look at the matching PNGs in design/screens.
+
+GOAL: A new user signs in, sets up their profile in three steps, and lands on Discover.
+
+REQUIREMENTS:
+1. Splash screen exactly as in the spec, shown while the session state is 'loading'.
+2. Setup wizard at /setup with three steps: (1) nickname and gender, (2) real name and department, (3) review with the reveal ladder and a summary card with Edit links.
+3. Use react-hook-form with the zod schemas from ARCHITECTURE.md (nickname 2-30, real name 1-100, department 1-100, gender male or female). Show the live nickname counter and error text as in the spec. The department list is the static list from the spec.
+4. Keep wizard answers in a context that survives step changes but lives in memory only. Do not allow jumping ahead by URL: redirect to the first incomplete step.
+5. On the final button, send ONE POST /profile with {nickname, gender, real_name, department}. Map server 400 details onto the matching fields. On success invalidate /me, then navigate to /discover with replace.
+6. Telegram's back button steps back through the wizard. A haptic tap fires on step changes.
+7. Tests: validation messages; the step flow; the exact submitted payload; server error mapping; the redirect rules; the 'can't change later' note is visible next to gender.
+
+ACCEPTANCE: screenshots at 390 x 844 match the three setup PNGs and the splash PNG; lint, typecheck, test pass.
+
+OUT OF SCOPE: Discover and later screens. Stop after this task.
+Task 11 of 28 - Discover, liking and the match celebration
+TASK 11 of 28: Discover screen with like flow and the 'It's a match' overlay
+
+READ FIRST: docs/BRIEF.md, docs/API_CONTRACT.md (GET /browse, POST /like), docs/UI_SPEC.md (Discover, Discover empty, Match celebration), docs/ARCHITECTURE.md, docs/PROGRESS.md. Look at the matching PNGs.
+
+GOAL: Users scroll a list of people and like them. A mutual like shows the celebration.
+
+REQUIREMENTS:
+1. /discover (tab root). Header, subtitle, then a list of compact cards built from primitives: gradient Avatar, nickname, 'Joined {relative time}', a 'New' pill (use the exact rule from the spec; if the spec gives none, use 'created within 3 days' and add it to docs/OPEN_QUESTIONS.md), and the round heart IconButton. Data comes from the browse query hook.
+2. States: loading skeleton (five cards), empty (the sleepy-cloud illustration, heading, text and a Refresh button as in the spec), error with 'Try again', and the 'You're all caught up' footer.
+3. Pull-to-refresh: implement a small touch-based hook (threshold, resistance, reduced-motion safe) with the 'Pull to refresh' hint. Also expose a Refresh button in the empty state.
+4. Liking: tapping the heart immediately shows the liked state (filled heart, sparkle, 'Liked') and disables the button while the request is pending. On {matched:false} wait about 1.2 s, then collapse the card out of the list and update the cache. On {matched:true} fire the success haptic and open the MatchCelebration overlay. On failure revert the card and show a toast from the error matrix (404: 'This person isn't available anymore' and remove the card; network: 'No connection'). A 400 complete_profile_first redirects to /setup.
+5. MatchCelebration (src/components/features): full-screen gradient overlay with the two avatars, heading, text 'You and {nickname} liked each other.', a 'See their profile' button (navigates to /matches/{match_id}) and 'Keep browsing' (closes). Gentle confetti using CSS only, disabled under prefers-reduced-motion. It is a modal dialog with focus management.
+6. After any like, invalidate the matches query so the Matches tab dot updates.
+7. Tests: render states; the like flow for both outcomes with MSW (liking 'Luna' matches); revert on failure; double taps send one request; the overlay's buttons and focus; the 'New' rule.
+
+ACCEPTANCE: dev:mock reproduces the PNGs for the list, empty state and celebration at 390 x 844; lint, typecheck, test pass.
+
+OUT OF SCOPE: Pass button, interests, photos (later versions). Stop after this task.
+Task 12 of 28 - Matches list
+TASK 12 of 28: Matches tab
+
+READ FIRST: docs/BRIEF.md, docs/API_CONTRACT.md (GET /matches), docs/UI_SPEC.md (Matches list, Matches empty), docs/ARCHITECTURE.md, docs/PROGRESS.md. Look at the matching PNGs.
+
+GOAL: A list of matches with the correct status chip for each.
+
+REQUIREMENTS:
+1. /matches (tab root): header and a list of rows (Avatar, nickname, a muted second line, status chip, chevron) from the matches query hook.
+2. Chip rules: they shared and I did not = 'Your turn' (blush); I shared and they did not = 'Waiting for them'; both shared = 'Contact shared' with the unlocked emoji (mint); otherwise 'New' (lavender) when the match is less than 24 hours old and has not been opened in this session, else no chip. The second-line text follows the spec ('Matched today', 'You shared your contact', 'They shared theirs', 'Matched last week'). Put the date wording in a tested helper formatMatchedAt. If the spec disagrees with these rules, follow the spec and note it in docs/OPEN_QUESTIONS.md.
+3. 'Opened in this session' is an in-memory set kept in context. Never use browser storage.
+4. The unread dot on the Matches tab shows when any match is 'New' or 'Your turn'.
+5. Empty state (bumping-hearts illustration, heading, text, 'Go to Discover' button), loading skeleton, and an error state with 'Try again'.
+6. There is no live push in v1, so refetch every 30 seconds while the tab is visible and on window focus (not in the background).
+7. Tapping a row marks it opened and navigates to /matches/{match_id}.
+8. Tests: every chip rule including edge cases (both shared, none shared, old match); formatMatchedAt; the dot logic; empty state; polling uses fake timers.
+
+ACCEPTANCE: dev:mock matches the PNGs; lint, typecheck, test pass.
+
+OUT OF SCOPE: match detail. Stop after this task.
+Task 13 of 28 - Match detail and share-contact
+TASK 13 of 28: Match detail with the staged contact reveal
+
+READ FIRST: docs/BRIEF.md, docs/API_CONTRACT.md (GET /match/{id}/profile, POST /match/{id}/share-contact), docs/UI_SPEC.md (match detail locked, waiting, unlocked, no username), docs/ARCHITECTURE.md, docs/PROGRESS.md. Look at all matching PNGs.
+
+GOAL: After a match, show the other person's details and run the share-contact flow exactly as designed.
+
+REQUIREMENTS:
+1. /matches/:matchId (stack route). Top: avatar, nickname, 'Matched {when}' chip, the compact reveal ladder, then an 'About {nickname}' card with real name and department, then the contact card.
+2. The contact card has four states chosen from the response: (a) has_shared_contact false and i_shared_contact false = locked with a 'Share my Telegram' button; (b) has_shared_contact false and i_shared_contact true = waiting (hourglass, disabled button); (c) telegram_username present = unlocked; (d) contact_unavailable true = the 'no public username' variant.
+3. Share action: POST share-contact with an optimistic switch to waiting. If the response says they_shared_contact is true, refetch the profile so the username appears, with a success haptic and the confetti dots. On error revert and show a toast.
+4. Unlocked state: show @username with a copy button (navigator.clipboard with a textarea fallback, then a 'Copied' toast) and 'Open in Telegram', which calls openTelegramLink with https://t.me/{username}. Validate the username against ^[A-Za-z0-9_]{5,32}$ before building any link; if it does not match, disable the button.
+5. While in the waiting state, refetch the profile every 15 seconds (there is no live push in v1) and stop polling in the other states.
+6. A 404 means the match ended: navigate to /matches (replace) and show the toast 'This match is no longer available'.
+7. The top-right '...' button calls an onOpenMenu prop. The sheets are built in Task 14, so for now wire it to a no-op and leave a TODO marker referencing Task 14.
+8. Tests: all four contact states; the share flow with MSW through to unlock; polling starts and stops; username validation; 404 handling; the clipboard fallback.
+
+ACCEPTANCE: dev:mock matches all four PNG states; lint, typecheck, test pass.
+
+OUT OF SCOPE: safety sheets, photos. Stop after this task.
+Task 14 of 28 - Safety sheets: unmatch, block, report
+TASK 14 of 28: Unmatch, block and report
+
+READ FIRST: docs/BRIEF.md, docs/API_CONTRACT.md (POST /unmatch, /block, /report), docs/UI_SPEC.md (safety sheets), docs/ARCHITECTURE.md (form schemas, invalidation rules), docs/PROGRESS.md. Look at the matching PNGs.
+
+GOAL: The '...' menu and its three actions, each with the designed confirmation.
+
+REQUIREMENTS:
+1. A MatchMenuSheet with Unmatch, Block and Report rows (icon, label, description) and Cancel. Connect it to the '...' button from Task 13.
+2. UnmatchConfirm and BlockConfirm sheets with the exact copy from the spec and destructive and secondary buttons. ReportSheet: a textarea with the 0/1000 counter, the info note 'Reporting also ends your match...', and a Send button that is disabled until the reason has non-whitespace text (zod: trimmed, 1-1000).
+3. Mutations: POST /unmatch {match_id}, POST /block {blocked_id: other_user.id}, POST /report {reported_id, reason}. Use the id of the OTHER user from the matches data, never from user input.
+4. On success navigate to /matches (replace), show a toast ('Unmatched', 'Blocked', 'Report sent. This match has ended.'), and invalidate the matches and browse queries.
+5. Loading state on the confirm buttons, no double submit, errors shown as toasts from the error matrix, and a 404 treated as already ended (same navigation and toast).
+6. Sheet behavior: focus moves into the sheet and returns to the '...' button; Escape and backdrop close the sheet but not while a request is pending.
+7. Tests with MSW: each action's payload; disabled Send; the invalidations; double-submit prevention; 404 handling; focus management.
+
+ACCEPTANCE: dev:mock matches the four sheet PNGs; lint, typecheck, test pass.
+
+OUT OF SCOPE: anything beyond these three actions. Stop after this task.
+Task 15 of 28 - Profile tab and edit details
+TASK 15 of 28: Profile and edit details
+
+READ FIRST: docs/BRIEF.md, docs/API_CONTRACT.md (GET /me, POST /profile), docs/UI_SPEC.md (Profile, Edit details), docs/ARCHITECTURE.md, docs/PROGRESS.md. Look at the matching PNGs.
+
+GOAL: Users see their own details and can edit everything except gender.
+
+REQUIREMENTS:
+1. /profile (tab root): the avatar block, the 'My details' card (nickname, real name, department, gender with the lock icon and 'Can't be changed'), an 'Edit details' button, the 'Who sees what' card with the compact reveal ladder, and the two list rows from the spec.
+2. The two list rows ('Safety tips', 'Help and feedback'): if the spec includes their content, render it in a bottom sheet. If it does not, show a toast 'Coming soon' and add the question to docs/OPEN_QUESTIONS.md. Do not invent copy.
+3. /profile/edit (stack route): nickname, real name and department editable with the same zod rules as setup; gender shown as a disabled field with the helper text. Save sends POST /profile with ONLY the changed fields, shows a 'Saved' toast, invalidates /me and returns to the profile. Save is disabled when nothing changed.
+4. Server 400 details map onto fields.
+5. Tests: the display of all values; the locked gender; only-changed-fields payload; validation; the invalidation; the sheet or toast for the list rows.
+
+ACCEPTANCE: dev:mock matches both PNGs; lint, typecheck, test pass.
+
+OUT OF SCOPE: photo, interests, verification (later versions). Stop after this task.
+Task 16 of 28 - System states
+TASK 16 of 28: Real system-state screens
+
+READ FIRST: docs/BRIEF.md, docs/UI_SPEC.md (system states), docs/ARCHITECTURE.md (error matrix), docs/PROGRESS.md. Look at the four system-state PNGs.
+
+GOAL: Replace the Task 8 placeholders with the designed screens and make global failures behave consistently.
+
+REQUIREMENTS:
+1. Build the four screens exactly as designed: 'No connection' (Try again), 'Session expired' (Reconnect), 'Account unavailable' (no main button; a 'Contact support' link) and 'Open Unilink in Telegram' ('Open in Telegram').
+2. Add VITE_BOT_URL and VITE_SUPPORT_URL to .env.example and the README. 'Open in Telegram' opens VITE_BOT_URL; 'Contact support' opens VITE_SUPPORT_URL. If a variable is empty, hide that action and note it in docs/OPEN_QUESTIONS.md.
+3. Connect them to the session states from Task 8. 'Try again' calls retry(); 'Reconnect' repeats the silent login.
+4. Query-level network failures inside a screen show that screen's inline error state with 'Try again' (already built in earlier tasks). Make a shared InlineError component so all screens look the same, and use it everywhere an earlier task built a one-off.
+5. Listen to the browser's online and offline events: when offline show the 'No connection' screen, and when back online retry automatically.
+6. Tests: each state's text and action; the online and offline transitions; no screen shows these states while the session is 'ready' and the network works.
+
+ACCEPTANCE: switching window.__mock scenarios shows each PNG; lint, typecheck, test pass.
+
+OUT OF SCOPE: new features. Stop after this task.
+
+Phase 4 - Polish and release (v1)
+Task 17 of 28 - Dark mode pass and visual QA
+TASK 17 of 28: Visual QA against the designs, light and dark
+
+READ FIRST: docs/BRIEF.md, docs/UI_SPEC.md, design/MANIFEST.md, docs/PROGRESS.md. Look at the design PNGs (light, and dark if exported).
+
+GOAL: Prove every v1 screen matches the design in both themes, and fix the differences.
+
+REQUIREMENTS:
+1. You may add @playwright/test as a dev dependency for this task only. Create 'npm run qa:screens', which starts dev:mock and, for every v1 screen and state, loads it at 390 x 844 in light and in dark, using deterministic window.__mock scenarios, and saves PNGs to qa/screens/ with the same naming pattern as design/screens/.
+2. Write docs/QA_REPORT.md: a table with one row per screen and theme: file compared, differences found (spacing, color, text, radius, icon), status (fixed or accepted with a reason). If you cannot view images, do the check numerically instead: read computed styles (colors, radii, heights, padding, font sizes) of key elements through Playwright and compare them to the token table in docs/UI_SPEC.md, listing every mismatch.
+3. Fix every mismatch in the components, not with per-screen overrides.
+4. Search the codebase for hard-coded colors (hex, rgb) outside tokens.css and the tokens config, and remove them.
+5. Add a contrast checker script (npm run qa:contrast) that tests every text-on-surface token pair against WCAG AA (4.5:1 for body text, 3:1 for large text and icons) in both themes and prints failures. Fix failing pairs by adjusting which token a component uses; if the token values themselves fail, list them in docs/OPEN_QUESTIONS.md instead of changing the brand colors.
+6. Verify safe-area handling by emulating a notch (padding via the CSS variables) and check the bottom CTA and the tab bar are not covered.
+
+ACCEPTANCE: docs/QA_REPORT.md exists and every row is resolved; npm run qa:contrast passes or lists documented exceptions; lint, typecheck, test pass.
+
+OUT OF SCOPE: new features. Stop after this task.
+Task 18 of 28 - Accessibility, performance and release checklist
+TASK 18 of 28: Release readiness for v1
+
+READ FIRST: docs/BRIEF.md, docs/ARCHITECTURE.md, docs/PROGRESS.md, docs/QA_REPORT.md.
+
+GOAL: A production build that is accessible, fast, safe, and has a clear path to running inside Telegram.
+
+REQUIREMENTS:
+1. Accessibility audit and fixes: every control has an accessible name; form fields are labelled and errors are announced; focus order matches the visual order; visible focus rings; headings are in a sensible order; animations respect prefers-reduced-motion; touch targets are at least 44 px. Record results in docs/A11Y_NOTES.md.
+2. Performance: code-split the dev routes and the less common screens with React.lazy; make sure MSW and every /dev route are NOT in the production bundle (import them only behind import.meta.env checks and dynamic imports); report the production bundle size with 'npm run build' and keep the initial JS under 200 kB gzipped, listing what you did if it is larger.
+3. Security hygiene: confirm the token is in memory only, nothing sensitive is logged, no secrets in the bundle, links opened with openLink or openTelegramLink only for validated URLs, and add a recommended Content-Security-Policy to docs/DEPLOY.md that allows only the app's own origin, the API origin, Telegram's script, and (for later versions) Cloudinary and Google.
+4. Write docs/DEPLOY.md: how to host the static build over HTTPS (any static host), the required environment variables, how the API's CORS_ORIGINS must include the app's origin, how to set the Mini App URL in BotFather, and how to test inside Telegram on a real phone in light and dark.
+5. Write docs/QA_CHECKLIST.md: 25 manual steps covering first login, each setup step, every Discover and Matches state, share-contact through to unlock, unmatch, block, report, the four system states, rotation or keyboard-open behavior, and theme switching in Telegram.
+6. Update the README with all commands and the project structure.
+
+ACCEPTANCE: npm run build, lint, typecheck and test pass; the bundle report and the three docs exist.
+
+OUT OF SCOPE: new features. This completes the v1 app. Stop after this task.
+
+Phase 5 - v1.1 features (interests and photos)
+Before starting: the v1.1 design exports are in design/, they are listed in design/MANIFEST.md, and Task 1's spec covers them (re-run Task 1 for the new rows if it did not).
+Task 19 of 28 - Interests: picker, API and profile
+TASK 19 of 28: Interest keywords
+
+READ FIRST: docs/BRIEF.md, docs/API_CONTRACT.md (v1.1 section), docs/UI_SPEC.md (rows tagged v1.1: interests picker, edit interests), docs/PROGRESS.md. Look at the matching PNGs.
+
+GOAL: The reusable interest picker, its API and mocks, and the 'My interests' feature on the Profile tab. The setup wizard is changed later in Task 21.
+
+REQUIREMENTS:
+1. Add the v1.1 types, endpoints, query hooks and MSW mocks: GET /keywords (the 8 categories and 80 keywords from the contract), POST /profile/keywords with the server's validation (5-10, no duplicates, known ids), and the new /me and /browse fields. Update the in-memory mock database.
+2. Build InterestPicker in src/components/features: grouped sections with category labels, Chip toggles (unselected and selected styles from the spec), a count pill ('N of 10 selected'), a hint 'Pick at least 5'/'Pick 2 more', and the maximum state (at 10, all other chips are disabled and a note appears). It is a controlled component (value and onChange) and has no data fetching inside.
+3. /profile/interests (stack route): heading, the picker prefilled from /me.keyword_ids, Save (disabled below 5 or when unchanged) and Cancel. Save sends POST /profile/keywords with the sorted ids, shows a toast, invalidates /me and /browse, and returns.
+4. Add the 'My interests' card to the Profile tab (chips and an 'Edit interests' button).
+5. Map the server errors (keyword_count_out_of_range, duplicate_keyword_ids, unknown_keyword_id) to a generic inline message and refetch the keyword list on unknown_keyword_id.
+6. Tests: counting and limits; the disabled-at-max behavior; prefill; the exact payload; error mapping; keyboard operation of chips (role='checkbox' or 'button' with aria-pressed).
+
+ACCEPTANCE: dev:mock matches the PNGs for the picker states and the Profile card; lint, typecheck, test pass.
+
+OUT OF SCOPE: wizard changes, selfie, Discover changes. Stop after this task.
+Task 20 of 28 - Live selfie capture and upload
+TASK 20 of 28: Camera-only selfie and Cloudinary upload
+
+READ FIRST: docs/BRIEF.md, docs/API_CONTRACT.md (photo endpoints), docs/UI_SPEC.md (rows tagged v1.1: camera, preview, uploading, camera blocked, upload failed), docs/PROGRESS.md. Look at the matching PNGs.
+
+GOAL: A SelfieCapture component that takes a photo from the live camera only and uploads it with the signed parameters. It is used by the setup wizard (Task 21) and the Change photo screen.
+
+REQUIREMENTS:
+1. SelfieCapture states: camera, preview, uploading, camera blocked, upload failed (each exactly as designed). Props: onDone and onCancel.
+2. Camera: navigator.mediaDevices.getUserMedia({video: {facingMode: 'user'}, audio: false}). Show the stream in the rounded viewport with the face guide. The shutter draws the current frame to a canvas (maximum 1080 px on the long side, mirrored back to a true image) and produces a JPEG blob at quality 0.85.
+3. NEVER offer a gallery or file picker. Do not render any input of type file. Add a test that fails if one exists in the component tree. If getUserMedia is unavailable or denied, show the 'camera blocked' state with Try again; do not add a file-picker fallback.
+4. Stop every media track when the component unmounts, when the user leaves the preview, and when the page becomes hidden. Do not keep the camera running in the background.
+5. Upload: POST /photo/upload-signature, then send a multipart POST to upload_url with the fields exactly as returned (file, api_key, timestamp, signature, folder, type, allowed_formats). Use XMLHttpRequest so you can show real progress in the progress bar. Parse public_id from Cloudinary's JSON, then POST /photo/confirm {public_id}. Abort the request on unmount.
+6. Errors: any failure shows the 'upload failed' state with Try again and Retake. 400 invalid_public_id or photo_not_found shows the same state. Never log the signature or public_id.
+7. /profile/photo (stack route): the Change photo screen using SelfieCapture with the heading and note from the spec.
+8. Mocks: an MSW handler that stands in for Cloudinary's upload URL, and handlers for the two photo endpoints. In tests, fake MediaStream and canvas.toBlob.
+9. Add the Cloudinary upload host to the CSP recommendation in docs/DEPLOY.md (connect-src).
+10. Tests: each state; tracks stopped; the exact form fields; progress events; error paths; the no-file-input test.
+
+ACCEPTANCE: in a browser with a camera, dev:mock lets you capture, preview, retake and 'upload' to the mock; lint, typecheck, test pass.
+
+OUT OF SCOPE: wizard changes. Stop after this task.
+Task 21 of 28 - v1.1 integration: wizard, Discover, match photo, profile photo
+TASK 21 of 28: Wire v1.1 into the existing screens
+
+READ FIRST: docs/BRIEF.md, docs/API_CONTRACT.md, docs/UI_SPEC.md (rows tagged v1.1), docs/PROGRESS.md, docs/OPEN_QUESTIONS.md. Look at all v1.1 PNGs.
+
+GOAL: The finished v1.1 experience, using the components from Tasks 19 and 20.
+
+REQUIREMENTS:
+1. Setup wizard becomes 5 steps: nickname and gender, name and department, interests (InterestPicker; Continue sends POST /profile/keywords), selfie (SelfieCapture; 'Use this photo' uploads and confirms), then review with the updated summary rows. Update the progress labels to 'Step N of 5'. The single POST /profile at the end stays. Prefill each step from /me (has_photo, keyword_ids) so a returning user skips finished steps.
+2. Profile completeness: the app needs setup only when nickname, gender, real name or department is missing (go to /setup). If only the photo or the 5 interests are missing, Discover shows the 'Finish your profile' state with its checklist and a 'Finish profile' button that opens the first missing step.
+3. Discover cards: add the 'N in common' pill and up to three shared-interest chips from shared_count and shared_keywords. Cards still show NO photo.
+4. Match detail: replace the avatar with the rounded-square photo area and the caption 'Only you two can see this'. Render photo_url in an img; on load error show the silhouette with a refresh button that refetches the profile. If the spec's 'You both like' card has no data in the contract, hide it and record it in docs/OPEN_QUESTIONS.md.
+5. Profile tab: the photo block with the camera badge opening /profile/photo. The backend does not return your own photo URL, so show the gray silhouette with a small check when has_photo is true, and note this in docs/OPEN_QUESTIONS.md (backend addition F).
+6. Update the mocks so all of this is reachable, including a user who needs only a photo and a user who needs only interests.
+7. Tests: the 5-step flow and prefill; each completeness case; the chips and pill; the photo error handling; no photo appears in Discover or the matches list.
+
+ACCEPTANCE: dev:mock matches all v1.1 PNGs; the earlier v1 tests still pass; lint, typecheck, test pass.
+
+OUT OF SCOPE: Pass button, verification. Stop after this task.
+
+Phase 6 - v1.2 features (limits, passes, verification)
+Task 22 of 28 - Pass button, likes left and the daily limit
+TASK 22 of 28: Pass and the daily like limit
+
+READ FIRST: docs/BRIEF.md, docs/API_CONTRACT.md (v1.2 section and backend additions B), docs/UI_SPEC.md (rows tagged v1.2: Discover with Pass, pass toast, limit reached), docs/PROGRESS.md. Look at the matching PNGs.
+
+GOAL: People can pass, and the UI handles the 30-per-day like limit gracefully.
+
+REQUIREMENTS:
+1. Add POST /pass to the API layer and mocks (204; 404 and 400 as in the contract). Add likes_remaining_today and likes_resets_at to the /me mock, and make the mock enforce a daily limit (default 30, configurable through window.__mock) returning the contract's 429 body.
+2. Discover cards get the Pass IconButton (outlined X) next to the heart. Passing removes the card and shows the toast 'Passed on {nickname}. You won't see them for 15 days.' Passing never changes the likes-left pill.
+3. The 'likes left' pill in the Discover header reads /me.likes_remaining_today. After every successful like, refetch /me (the response does not say whether the like was new).
+4. At 0 likes left: the pill turns muted ('0 likes left'), all heart buttons are disabled with the lock badge, and the banner 'You're out of likes for today' shows a countdown from likes_resets_at ('Your likes refill in 6h 20m', updating each minute; if the field is missing, show 'Your likes refill tomorrow').
+5. A 429 daily_like_limit_reached response opens the limit bottom sheet (the second designed frame) using resets_at from the error body, and refreshes /me. The Pass button keeps working.
+6. Tests: pass flow and payload; pill and disabled states; the countdown formatting; the 429 sheet; pass does not consume likes; the missing-field fallbacks.
+
+ACCEPTANCE: dev:mock matches the v1.2 PNGs; lint, typecheck, test pass.
+
+OUT OF SCOPE: email verification. Stop after this task.
+Task 23 of 28 - Google verification
+TASK 23 of 28: Email verification with Google
+
+READ FIRST: docs/BRIEF.md, docs/API_CONTRACT.md (v1.2), docs/UI_SPEC.md (rows tagged v1.2: unverified Discover, verify sheet, verification screens, Profile card), docs/PROGRESS.md. Look at the matching PNGs.
+
+GOAL: Unverified users are guided to verify with Google; verified users see the confirmation.
+
+REQUIREMENTS:
+1. Add POST /auth/google-link and the email_verified field to the API layer and mocks, including the error cases.
+2. Add VITE_GOOGLE_CLIENT_ID to .env.example and docs. Load Google Identity Services (https://accounts.google.com/gsi/client) lazily, only when the verify flow opens. Use google.accounts.id.initialize with the client id and a callback that receives the credential (the id_token). Send it once to POST /auth/google-link and then discard it. Never store or log it.
+3. Unverified state: the Discover banner ('Verify to start liking'), the muted 'Verify to like' pill and locked hearts. Tapping a locked heart, or a 403 email_not_verified from POST /like, opens the Verify bottom sheet.
+4. VerifyFlow screens (/verify): intro, success, 'already in use', 'couldn't verify' and the optional 'blocked inside Telegram' frame. Map 200 to success (invalidate /me), 400 invalid_google_token to 'couldn't verify', 409 google_account_already_used to 'already in use', and 409 already_linked to the 'already in use' screen with the text 'This account is already verified with a different Google account' (record that copy in docs/OPEN_QUESTIONS.md because it is not in the design).
+5. If Google's script fails to load or its sign-in does not start within 8 seconds, show the 'blocked inside Telegram' frame. Its 'Open in browser' button appears only when VITE_VERIFY_URL is set (opened with openLink); otherwise show a plain 'Try again'. Note in docs/DEPLOY.md that a real fix needs the backend's one-time link-token flow.
+6. Profile tab: the verification card (not verified with 'Verify now', or 'Verified student').
+7. Add accounts.google.com and its script and frame hosts to the CSP recommendation.
+8. Tests with a fake google.accounts.id object: success, each error, the timeout frame, the locked-heart gating, the 403 path, and that the token is never stored.
+
+ACCEPTANCE: dev:mock walks the whole flow with a fake Google object; lint, typecheck, test pass.
+
+OUT OF SCOPE: rate limits. Stop after this task.
+Task 24 of 28 - Rate-limit handling
+TASK 24 of 28: Friendly rate limits
+
+READ FIRST: docs/BRIEF.md, docs/API_CONTRACT.md (global errors, v1.2), docs/UI_SPEC.md (rows tagged v1.2: slow-down toast, too-many-tries screen), docs/ARCHITECTURE.md (error matrix), docs/PROGRESS.md. Look at the matching PNGs.
+
+GOAL: A 429 never looks like a crash and never triggers automatic hammering.
+
+REQUIREMENTS:
+1. Make ApiError expose retryAfter in seconds from the Retry-After header (default 30 when absent). Treat daily_like_limit_reached (Task 22) and rate_limited as DIFFERENT errors.
+2. TanStack Query: never retry a 429. Mutations that get rate_limited show the toast 'Slow down a little. Try again in {n} seconds.' and disable the triggering control for that many seconds with a useCooldown hook (no timers leaking after unmount).
+3. If POST /auth/telegram returns 429, show the 'Too many tries' system screen with a disabled 'Try again' button and a visible countdown that enables it when finished.
+4. Update the mocks so window.__mock.set('rate-limited') makes any route return 429 with Retry-After.
+5. Tests with fake timers: the toast text, the cooldown disabling and re-enabling, no retry on 429, the login screen countdown, and cleanup on unmount.
+
+ACCEPTANCE: dev:mock reproduces both PNG states; lint, typecheck, test pass.
+
+OUT OF SCOPE: anything else. Stop after this task.
+
+Phase 7 - v1.3 features (live updates, review, badges, admin)
+Task 25 of 28 - Live events over Server-Sent Events
+TASK 25 of 28: Real-time updates
+
+READ FIRST: docs/BRIEF.md, docs/API_CONTRACT.md (v1.3 section), docs/UI_SPEC.md (rows tagged v1.3: live banners, match ended, connection status), docs/PROGRESS.md. Look at the matching PNGs.
+
+GOAL: The app reacts instantly to matches, shared contacts and unmatches, and recovers cleanly from disconnects.
+
+REQUIREMENTS:
+1. useLiveEvents hook started by the app shell when the session is 'ready'. It calls POST /events/ticket, then opens new EventSource(`${API}/events?ticket=${ticket}`). EventSource cannot send headers, which is why the ticket is used. Never log the ticket.
+2. Handle: 'ready' (refetch /matches and /me); 'match_created' {match_id}; 'contact_shared' {match_id}; 'unmatched' {match_id}; 'photo_reviewed' {status} (just invalidate /me here; Task 26 shows the UI).
+3. match_created: invalidate matches and show the Banner ('It's a match with {nickname}!', View). Do not show the banner for a match whose celebration overlay was already shown in this session (keep a Set in memory).
+4. contact_shared: invalidate matches and that match's profile; show the banner unless the user is already on that match's screen.
+5. unmatched: invalidate matches and browse. If the user is on that match's detail screen, replace it with the neutral 'This match has ended' screen. Never say who ended it or why.
+6. Connection handling: on error close the source, request a NEW ticket (tickets expire after about 60 seconds) and reconnect with exponential backoff from 1 s to 30 s with jitter. While down, show the slim 'Live updates paused. Reconnecting...' bar; on success show a 'Back online' bar for 2 seconds and refetch /matches and /me, because events are not replayed.
+7. Close the stream when the page is hidden for more than 60 seconds and reopen when it becomes visible. While the stream is connected, slow the earlier 30-second matches polling to 120 seconds; restore it when disconnected.
+8. Mocks: a fake EventSource class used in dev:mock, controlled by window.__mock.emit(type, data) and window.__mock.disconnect().
+9. Tests with the fake EventSource: each event's effect; deduplication; backoff and new-ticket reconnect; the status bars; hidden-page closing; cleanup on unmount.
+
+ACCEPTANCE: in dev:mock, emitting events shows the PNG banners and screens; lint, typecheck, test pass.
+
+OUT OF SCOPE: photo review UI. Stop after this task.
+Task 26 of 28 - Photo review states and expiring photo links
+TASK 26 of 28: Moderation states and ticketed photos
+
+READ FIRST: docs/BRIEF.md, docs/API_CONTRACT.md (v1.3: /me fields and photo_url), docs/UI_SPEC.md (rows tagged v1.3: sent for review, pending, approved, not approved, photo loading and unavailable), docs/PROGRESS.md. Look at the matching PNGs.
+
+GOAL: Users understand where their photo stands, and photos from matches load through expiring links.
+
+REQUIREMENTS:
+1. Add photo_status and photo_reject_reason to the API types and mocks (including photo_expires_in and a relative photo_url '/photo/view?t=...'). Add window.__mock scenarios for pending, approved and rejected.
+2. Setup: after the selfie is confirmed, if photo_status is 'pending', show the 'Photo sent for review' screen and let the user continue.
+3. Profile: pending shows the 'In review' chip and the note card. Discover shows the 'Your photo is being reviewed' gate with its checklist while pending. 'Refresh' refetches /me.
+4. Approved: when photo_status changes to 'approved' (through the photo_reviewed event or a refetch), show the live banner 'Your photo is approved!' once, and clear the gate.
+5. Rejected: show the 'Your photo wasn't approved' screen with the reason copy from the spec for not_a_face, explicit and other, and a 'Take a new photo' button that opens /profile/photo.
+6. Match photos: prefix the relative photo_url with the API base URL. Show the loading shimmer while the image loads. If the image errors (an expired ticket returns 404), refetch the profile once and retry; if it fails again show 'Photo unavailable. Tap to refresh.' Also refetch the profile at about 80 percent of photo_expires_in while the detail screen is open so the image never expires under the user. Never store photo URLs anywhere persistent.
+7. Tests: each status screen; the event-driven approved banner shown once; the reason mapping; the retry-once logic; the scheduled refresh with fake timers.
+
+ACCEPTANCE: dev:mock reproduces the v1.3 photo PNGs; lint, typecheck, test pass.
+
+OUT OF SCOPE: badges, admin. Stop after this task.
+Task 27 of 28 - Verification badges
+TASK 27 of 28: Badges
+
+READ FIRST: docs/BRIEF.md, docs/API_CONTRACT.md (backend addition A), docs/UI_SPEC.md (rows tagged v1.3: badges on cards and match detail, explainer sheet, Profile card states), docs/PROGRESS.md. Look at the matching PNGs.
+
+GOAL: Show the right badge wherever a person appears.
+
+REQUIREMENTS:
+1. Add verification_level ('basic', 'google', 'id') to the API types and mocks on /me, /browse items, /matches other_user and the match profile. The UI must treat a missing value as 'basic'.
+2. Build VerifiedSeal (mint check) and IdSeal (lavender-to-blush gradient double check) components with accessible labels ('Verified student', 'ID verified'). Basic shows nothing.
+3. Show the badge after the nickname on Discover cards, the match detail header and Matches rows (if the spec shows it there), and use the Profile card's three states (not verified, verified student, ID verified).
+4. The match detail row 'What does the badge mean?' opens the explainer bottom sheet with the two rows and the privacy note.
+5. Tests: each level renders the right badge and label; missing level renders none; the sheet content.
+
+ACCEPTANCE: dev:mock matches the badge PNGs; lint, typecheck, test pass.
+
+OUT OF SCOPE: admin. Stop after this task.
+Task 28 of 28 - Admin area
+TASK 28 of 28: Admin tools
+
+READ FIRST: docs/BRIEF.md, docs/API_CONTRACT.md (admin routes and backend additions C and D), docs/UI_SPEC.md (rows tagged v1.3: admin entry, home, photo review, reject sheet, reports, user detail, level and ban sheets, IP lookup), docs/PROGRESS.md. Look at all the admin PNGs.
+
+GOAL: Admins can review photos and reports and act on users from inside the app. Everything here is UX only; the server enforces admin rights.
+
+REQUIREMENTS:
+1. Add the admin endpoints, types, hooks and mocks (include an is_admin flag on /me). Show the 'Admin tools' row on the Profile tab only when /me.is_admin is true.
+2. Routes under /admin guarded by a RequireAdmin guard that redirects non-admins to /profile. Use a dedicated AdminLayout with the deep lavender 'Admin' strip and the denser styles from the spec.
+3. Admin home with the three cards and live counts (photos to review, open reports).
+4. Photo review: the oldest-first queue; the review screen shows the photo through view_url (prefix with the API base; handle an expired ticket by refetching the queue); Approve sends decision 'approve'; Reject opens the reason sheet and sends the chosen reason; 409 not_pending shows a toast and refreshes the queue. After each action move to the next item.
+5. Reports: segmented Open and Resolved lists, the report detail, 'Mark resolved' and 'View user'. If reporter_nickname and reported_nickname are missing, show 'User {first 6 characters of the id}'.
+6. User detail: all fields from the spec (never an email, only 'Email verified'), the Activity tiles, the 'Set verification level' sheet (three radio rows with the notes) and the 'Ban user' confirmation. Ban and level changes invalidate the user and reports queries.
+7. IP lookup: validate the IP format client-side, search, and list results with status chips.
+8. Tests: guard behavior; each mutation's payload; the queue flow; the 409 handling; the fallback nicknames; no email appears anywhere.
+9. Final checks for the whole app: run the Task 17 QA script for every new screen in light and dark and update docs/QA_REPORT.md; update docs/QA_CHECKLIST.md and docs/DEPLOY.md (CSP now includes Cloudinary, Google and the API host); update the README.
+
+ACCEPTANCE: dev:mock matches the admin PNGs; npm run build, lint, typecheck, test and qa:contrast pass. This completes the v1.3 app.
+
+OUT OF SCOPE: new features. Stop after this task.
+
+Backend additions the designs assume
+The designs need a few fields that the backend prompts do not return yet. Add them to the backend (or accept the fallbacks listed in the contract):
+#
+Addition
+Needed for
+A
+verification_level on /me, /browse items, /matches other_user and the match profile
+Badges (Task 27)
+B
+likes_resets_at on /me
+The 'refills in 6h 20m' countdown (Task 22)
+C
+is_admin on /me
+The admin entry (Task 28)
+D
+reporter_nickname and reported_nickname on admin report items
+Readable report list (Task 28)
+E
+A viewed flag on /matches items
+The 'New' chip (Task 12)
+F
+A way to fetch your OWN photo (for example my_photo_url)
+Showing your photo on the Profile tab (Task 21)
+
+Suggested order and parallel work
+Stage
+Tasks
+Can run in parallel?
+Understand
+1, then 2
+No
+Foundation
+3, then 4, then 5 and 6 together, then 7, 8, 9
+5 and 6 can run in parallel
+v1 screens
+10; then 11, 12, 15 together; then 13; then 14; then 16
+11, 12, 15 in parallel; 14 needs 13
+v1 release
+17, then 18
+No
+v1.1
+19 and 20 together, then 21
+19 and 20 in parallel
+v1.2
+22, 23, 24
+22 and 24 in parallel; 23 after 22
+v1.3
+25 and 27 together; then 26; then 28
+25 and 27 in parallel
+
+

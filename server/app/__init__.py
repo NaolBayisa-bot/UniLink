@@ -45,6 +45,7 @@ def create_app(test_config=None):
         JWT_SECRET=Config.JWT_SECRET,
         JWT_EXPIRES_MINUTES=Config.JWT_EXPIRES_MINUTES,
         TELEGRAM_BOT_TOKEN=Config.TELEGRAM_BOT_TOKEN,
+        DEV_AUTH_ENABLED=Config.DEV_AUTH_ENABLED,
         CORS_ORIGINS=Config.CORS_ORIGINS,
     )
 

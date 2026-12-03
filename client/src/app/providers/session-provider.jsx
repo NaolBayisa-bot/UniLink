@@ -1,203 +1,93 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react'
-import { authTelegram, getMe } from '../../api/endpoints.js'
-import { setOnUnauthorized, clearOnUnauthorized } from '../../api/client.js'
-import { clearToken, setToken } from '../../api/session.js'
-import { getWebApp } from '../../lib/telegram/bridge.js'
+import { createContext, useContext, useState, useCallback, useMemo } from 'react';
+import { createClient, ERROR_STATE } from '../../api/client.js';
+import { createEndpoints } from '../../api/endpoints/index.js';
 
-
-/**
- * Global session status.
- * @typedef {'loading' | 'not-telegram' | 'ready' | 'needs-setup' | 'offline' | 'expired' | 'disabled'} SessionStatus
- */
+const SessionContext = createContext(null);
 
 /**
- * Value exposed by {@link AuthProvider} and {@link useSession}.
- * @typedef {Object} SessionValue
- * @property {SessionStatus} status
- * @property {Object|null} user
- * @property {boolean} isReady
- * @property {boolean} isNeedsSetup
- * @property {boolean} isOffline
- * @property {boolean} isExpired
- * @property {boolean} isDisabled
- * @property {() => Promise<Object>} refreshMe - Re-fetch GET /me (source of truth for profile_complete)
- * @property {() => Promise<void>} retry - Re-run the login flow (used from offline)
- * @property {() => void} signOut - Clear the in-memory token and reset state
+ * SessionProvider holds the in-memory auth token and API client.
+ * Tokens are never persisted to localStorage/sessionStorage/cookies.
  */
+export function SessionProvider({ children }) {
+  const [token, setToken] = useState(null);
+  const [user, setUser] = useState(null);
+  const [error, setError] = useState(null);
 
-/**
- * AuthProvider owns the authentication/session state for the whole app.
- *
- * Startup: if not in Telegram -> 'not-telegram'. Otherwise 'loading' then
- * POST /auth/telegram with initData, store the token in memory (session.ts)
- * and keep the returned user. profile_complete decides 'ready' vs
- * 'needs-setup'.
- *
- * Errors map to states: 401 -> 'expired', 403 -> 'disabled', network failure
- * -> 'offline'.
- *
- * Registers the client's onUnauthorized handler: exactly ONE silent re-login
- * with initData. If it fails, switch to 'expired'.
- *
- * The token is never persisted (memory only) and initData/token are never
- * logged.
- *
- * @param {{ children: React.ReactNode }} props
- */
-export const SessionContext = React.createContext(null)
-export function AuthProvider({ children }) {
-  const [status, setStatus] = useState('loading')
-  const [user, setUser] = useState(null)
-  const initDataRef = useRef(null)
-  const loggingInRef = useRef(false)
-  const reLoginInFlightRef = useRef(false)
+  const client = useMemo(() => createClient({ getToken: () => token }), [token]);
+  const api = useMemo(() => createEndpoints(client), [client]);
 
-  const isReady = status === 'ready'
-  const isNeedsSetup = status === 'needs-setup'
-  const isOffline = status === 'offline'
-  const isExpired = status === 'expired'
-  const isDisabled = status === 'disabled'
-
-  /**
-   * POST /auth/telegram and persist the returned token + user in memory.
-   * @param {string} initData
-   * @returns {Promise<Object|null>}
-   */
-  async function performLogin(initData) {
-    const res = await authTelegram(initData)
-    setToken(res.token)
-    initDataRef.current = initData
-    const nextUser = res.user ?? null
-    setUser(nextUser)
-    return nextUser
-  }
-
-  function setStatusFromUser(nextUser) {
-    setStatus(nextUser && nextUser.profile_complete ? 'ready' : 'needs-setup')
-  }
-
-  function handleLoginError(error) {
-    if (error && error.name === 'ApiError') {
-      if (error.status === 403) {
-        setStatus('disabled')
-      } else {
-        // 401 (invalid init data / expired) and other HTTP errors
-        setStatus('expired')
-      }
-    } else if (error && error.name === 'NetworkError') {
-      setStatus('offline')
-    } else {
-      setStatus('expired')
-    }
-  }
-
-  async function attemptLogin() {
-    if (loggingInRef.current) return
-    loggingInRef.current = true
+  const login = useCallback(async (initData) => {
+    setError(null);
     try {
-      setStatus('loading')
-      const app = getWebApp()
-      const initData = app && app.initData ? String(app.initData) : null
-      if (!initData) {
-        setStatus('expired')
-        return
-      }
-      const nextUser = await performLogin(initData)
-      setStatusFromUser(nextUser)
-    } catch (error) {
-      handleLoginError(error)
-    } finally {
-      loggingInRef.current = false
+      const data = await api.auth.loginWithTelegram(initData);
+      setToken(data.token);
+      setUser(data.user);
+      return { ok: true, user: data.user };
+    } catch (err) {
+      const mapped = client.mapErrorToState(err);
+      setError(mapped);
+      return { ok: false, ...mapped };
     }
-  }
+  }, [api, client]);
 
-  /**
-   * Refresh the current user from GET /me (the source of truth for
-   * profile_complete). 401s are handled by the registered onUnauthorized
-   * handler (silent re-login); after that the session state already reflects
-   * the outcome, so a 401 is surfaced as "no data" rather than a crash.
-   * @returns {Promise<Object|null>}
-   */
-  async function refreshMe() {
+  const loginDevelopment = useCallback(async (account) => {
+    setError(null);
     try {
-      const res = await getMe()
-      const nextUser = res ?? null
-      setUser(nextUser)
-      setStatusFromUser(nextUser)
-      return res
-    } catch (error) {
-      if (error && error.name === 'ApiError' && error.status === 401) {
-        return null
+      const data = await api.auth.loginWithDevelopmentAccount(account);
+      setToken(data.token);
+      setUser(data.user);
+      return { ok: true, user: data.user };
+    } catch (err) {
+      const mapped = client.mapErrorToState(err);
+      setError(mapped);
+      if (err.status === 404) {
+        return {
+          ok: false,
+          state: 'dev_auth_disabled',
+          message: 'Enable DEV_AUTH_ENABLED=true in server/.env and run Flask with --debug.',
+        };
       }
-      throw error
+      return { ok: false, ...mapped };
     }
-  }
+  }, [api, client]);
 
-  async function retry() {
-    await attemptLogin()
-  }
+  const logout = useCallback(() => {
+    setToken(null);
+    setUser(null);
+    setError(null);
+  }, []);
 
-  function signOut() {
-    clearToken()
-    setUser(null)
-    initDataRef.current = null
-    setStatus('loading')
-  }
+  const updateUser = useCallback((updated) => {
+    setUser((prev) => (prev ? { ...prev, ...updated } : updated));
+  }, []);
 
-  /**
-   * Silent re-login handler registered with the api client.
-   * Runs at most once per 401 wave (client single-flights it).
-   */
-  const handleUnauthorized = useCallback(async () => {
-    const app = getWebApp()
-    const initData =
-      (app && app.initData ? String(app.initData) : null) || initDataRef.current
-    if (!initData) {
-      setStatus('expired')
-      return
-    }
-    if (reLoginInFlightRef.current) return
-    reLoginInFlightRef.current = true
-    try {
-      const nextUser = await performLogin(initData)
-      setStatusFromUser(nextUser)
-    } catch {
-      setStatus('expired')
-    } finally {
-      reLoginInFlightRef.current = false
-    }
-  }, [])
-
-  useEffect(() => {
-    setOnUnauthorized(handleUnauthorized)
-    return () => clearOnUnauthorized()
-  }, [handleUnauthorized])
-
-  useEffect(() => {
-    if (!getWebApp()) {
-      setTimeout(() => setStatus('not-telegram'), 0)
-      return
-    }
-    attemptLogin()
-  }, [attemptLogin])
-
-  /** @type {SessionValue} */
   const value = {
-    status,
+    token,
     user,
-    isReady,
-    isNeedsSetup,
-    isOffline,
-    isExpired,
-    isDisabled,
-    refreshMe,
-    retry,
-    signOut,
-  }
+    error,
+    client,
+    api,
+    login,
+    loginDevelopment,
+    logout,
+    updateUser,
+    clearError: () => setError(null),
+    isAuthenticated: Boolean(token),
+  };
 
   return (
     <SessionContext.Provider value={value}>
       {children}
     </SessionContext.Provider>
-  )
+  );
 }
+
+export function useSession() {
+  const ctx = useContext(SessionContext);
+  if (!ctx) {
+    throw new Error('useSession must be used within a SessionProvider');
+  }
+  return ctx;
+}
+
+export { ERROR_STATE };

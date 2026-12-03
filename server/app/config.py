@@ -20,7 +20,7 @@ class Config:
 
     Optional with defaults:
         JWT_EXPIRES_MINUTES -> 60
-        CORS_ORIGINS -> http://localhost:5173
+        CORS_ORIGINS -> local Vite origins on ports 3000, 3001 and 5173
 
     Optional, NOT required at startup (only tests need it):
         TEST_DATABASE_URL
@@ -30,10 +30,16 @@ class Config:
     DATABASE_URL = os.environ.get("DATABASE_URL", "")
     JWT_SECRET = os.environ.get("JWT_SECRET", "")
     TELEGRAM_BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "")
+    DEV_AUTH_ENABLED = os.environ.get("DEV_AUTH_ENABLED", "false").lower() in {
+        "1", "true", "yes",
+    }
 
     # Optional with defaults
     JWT_EXPIRES_MINUTES = os.environ.get("JWT_EXPIRES_MINUTES", "60")
-    CORS_ORIGINS = os.environ.get("CORS_ORIGINS", "http://localhost:5173")
+    CORS_ORIGINS = os.environ.get(
+        "CORS_ORIGINS",
+        "http://localhost:3000,http://localhost:3001,http://localhost:5173",
+    )
 
     # Optional; tests only. Deliberately not required here.
     TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL", "")

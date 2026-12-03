@@ -1,19 +1,35 @@
-# Unilink Frontend
+# UniLink client
 
-This project is the React frontend for the Unilink Telegram Mini App.
+React and Vite frontend for the UniLink Telegram Mini App. The Flask API lives
+in `../server`.
 
-## Commands
+## Local development
 
-- `npm install` – install dependencies
-- `npm run dev` – start the Vite dev server
-- `npm run dev:mock` – start the app with mock data enabled
-- `npm run build` – create a production build
-- `npm run preview` – preview the production build locally
-- `npm run lint` – run ESLint
-- `npm run typecheck` – run TypeScript checks
-- `npm run test` – run the Vitest suite once
-- `npm run test:watch` – run Vitest in watch mode
+1. From this directory, install dependencies with `npm install`.
+2. Copy `.env.example` to `.env.local`. Keep `VITE_API_URL=http://localhost:5000`
+   for the local Flask API, or set it to the deployed API origin.
+3. Configure the backend using `../server/.env.example` as a template, create
+   the PostgreSQL database, and apply migrations from `../server` with
+   `./scripts/migrate.sh up`. Keep `DEV_AUTH_ENABLED=true` for local development.
+4. Start Flask from `../server` with
+   `flask --app wsgi run --debug --host 0.0.0.0`.
+5. Start Vite from this directory with `npm run dev`. In a regular browser,
+   choose a development test account on the sign-in screen. In Telegram, the
+   app continues to sign in with verified Telegram `initData`.
 
-## Environment
+The test accounts are persisted in the local database and use the same API
+routes as regular accounts. The first development sign-in seeds ten complete
+profiles (five male, five female); `New student` exercises onboarding. Sign
+into two accounts in separate browser sessions to test reciprocal likes,
+matches, contact sharing, and safety flows.
 
-Create a `.env` file from `.env.example` and replace any values as needed.
+The backend must allow the Vite origin through `CORS_ORIGINS`. The default
+backend configuration allows `localhost` ports 3000, 3001, and 5173.
+For deployment, set `VITE_API_URL` to the API origin and set the backend's
+`CORS_ORIGINS` to the exact frontend origin.
+When opening the Mini App from another device, point `VITE_API_URL` at the
+development machine's LAN address and include the frontend's LAN origin in
+`CORS_ORIGINS`.
+
+The Telegram login token is held in memory. Reloading the page clears it and
+requires signing in again.

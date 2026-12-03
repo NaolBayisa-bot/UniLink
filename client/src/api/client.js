@@ -1,143 +1,161 @@
-import { getToken } from './session.js'
+/**
+ * Unilink API client
+ *
+ * Base fetch client for the Telegram Mini App. All requests go through here so
+ * we can centralize the auth header, base URL, and error mapping defined in
+ * docs/API_CONTRACT.md.
+ *
+ * Auth tokens are kept in memory only (passed in by the session provider) and
+ * are never written to localStorage / sessionStorage / cookies.
+ */
 
+const BASE_URL = (() => {
+  if (typeof import.meta !== 'undefined' && import.meta.env?.VITE_API_URL) {
+    return import.meta.env.VITE_API_URL.replace(/\/+$/, '');
+  }
+  if (typeof import.meta !== 'undefined' && import.meta.env?.DEV) {
+    return 'http://localhost:5000';
+  }
+  // Production deployments must set VITE_API_URL when the API is cross-origin.
+  return '';
+})();
+
+// Error codes surfaced to the UI layer.
 export class ApiError extends Error {
-  constructor(status, code, details, retryAfter) {
-    super(code)
-    this.name = 'ApiError'
-    this.status = status
-    this.code = code
-    this.details = details
-    this.retryAfter = retryAfter
+  constructor(message, { status, code, retryAfter, details } = {}) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+    this.code = code;
+    this.retryAfter = retryAfter;
+    this.details = details;
   }
 }
 
-export class NetworkError extends Error {
-  constructor(message = 'No connection') {
-    super(message)
-    this.name = 'NetworkError'
+export const ERROR_STATE = {
+  SESSION_EXPIRED: 'session_expired',
+  ACCOUNT_DISABLED: 'account_disabled',
+  NOT_FOUND: 'not_found',
+  VALIDATION: 'validation',
+  RATE_LIMITED: 'rate_limited',
+  NETWORK: 'network',
+  UNKNOWN: 'unknown',
+};
+
+/**
+ * Map an HTTP response / transport failure to a canonical UI error state.
+ */
+export function mapErrorToState(err) {
+  // Network / transport failure (no response at all).
+  if (!(err instanceof Response) && !err.status) {
+    return {
+      state: ERROR_STATE.NETWORK,
+      message: 'No connection',
+      retryAfter: null,
+    };
+  }
+
+  const status = err.status || err.statusCode || 0;
+
+  switch (status) {
+    case 401:
+      return { state: ERROR_STATE.SESSION_EXPIRED, message: 'Session expired' };
+    case 403:
+      return { state: ERROR_STATE.ACCOUNT_DISABLED, message: 'Account unavailable' };
+    case 404:
+      return { state: ERROR_STATE.NOT_FOUND, message: 'Unavailable' };
+    case 400:
+      return {
+        state: ERROR_STATE.VALIDATION,
+        message: err.message || 'Validation error',
+        details: err.details,
+      };
+    case 429:
+      return {
+        state: ERROR_STATE.RATE_LIMITED,
+        message: 'Too many attempts. Please try again.',
+        retryAfter: err.retryAfter || null,
+      };
+    default:
+      return { state: ERROR_STATE.UNKNOWN, message: err.message || 'Something went wrong' };
   }
 }
 
-let onUnauthorizedHandler = null
-let unauthorizedPromise = null
-const DEFAULT_TIMEOUT_MS = 15_000
+/**
+ * Create an authenticated fetch wrapper. `getToken` must return the in-memory
+ * bearer token (or null/undefined when unauthenticated).
+ */
+export function createClient({ getToken } = {}) {
+  async function request(path, opts = {}) {
+    const url = `${BASE_URL}${path}`;
+    const headers = {
+      'Content-Type': 'application/json',
+      ...(opts.headers || {}),
+    };
 
-export function setOnUnauthorized(handler) {
-  onUnauthorizedHandler = handler
-}
-
-export function clearOnUnauthorized() {
-  onUnauthorizedHandler = null
-  unauthorizedPromise = null
-}
-
-async function handleUnauthorized() {
-  if (!onUnauthorizedHandler) {
-    return
-  }
-
-  if (!unauthorizedPromise) {
-    unauthorizedPromise = Promise.resolve(onUnauthorizedHandler())
-  }
-
-  try {
-    await unauthorizedPromise
-  } finally {
-    unauthorizedPromise = null
-  }
-}
-
-async function parseJsonBody(response) {
-  const text = await response.text()
-
-  if (!text) {
-    return null
-  }
-
-  try {
-    return JSON.parse(text)
-  } catch {
-    return text
-  }
-}
-
-export async function apiFetch(path, options = {}) {
-  const env = typeof import.meta !== 'undefined' && import.meta.env ? import.meta.env : {}
-  const baseUrl = (env.VITE_API_URL ?? (typeof process !== 'undefined' ? process.env.VITE_API_URL : undefined) ?? 'http://localhost').replace(/\/$/, '')
-  const headers = new Headers(options.headers ?? {})
-
-  if (!headers.has('Authorization')) {
-    const token = getToken()
-    if (token) {
-      headers.set('Authorization', `Bearer ${token}`)
-    }
-  }
-
-  if (options.body !== undefined && !headers.has('Content-Type')) {
-    headers.set('Content-Type', 'application/json')
-  }
-
-  const controller = new AbortController()
-  const timeoutId = globalThis.setTimeout(() => controller.abort(), DEFAULT_TIMEOUT_MS)
-
-  const abortListener = () => controller.abort()
-  if (options.signal) {
-    if (options.signal.aborted) {
-      controller.abort()
-    } else {
-      options.signal.addEventListener('abort', abortListener, { once: true })
-    }
-  }
-
-  try {
-    const response = await fetch(`${baseUrl}${path}`, {
-      method: options.method ?? 'GET',
-      body: options.body === undefined ? undefined : JSON.stringify(options.body),
-      headers,
-      signal: controller.signal,
-    })
-
-    const payload = await parseJsonBody(response)
-
-    if (response.status === 204) {
-      return undefined
-    }
-
-    if (!response.ok) {
-      const retryAfterHeader = response.headers.get('Retry-After')
-      const retryAfter = retryAfterHeader ? Number.parseInt(retryAfterHeader, 10) : undefined
-      const code =
-        typeof payload === 'object' && payload && 'error' in payload && typeof payload.error === 'string'
-          ? payload.error
-          : 'unknown_error'
-      const details = typeof payload === 'object' && payload && 'details' in payload ? payload.details : undefined
-
-      if (response.status === 401 && onUnauthorizedHandler) {
-        await handleUnauthorized()
+    if (getToken) {
+      const token = getToken();
+      if (token) {
+        headers.Authorization = `Bearer ${token}`;
       }
-
-      throw new ApiError(response.status, code, details, retryAfter)
     }
 
-    return payload
-  } catch (error) {
-    if (error instanceof ApiError) {
-      throw error
+    let res;
+    try {
+      res = await fetch(url, { ...opts, headers });
+    } catch (err) {
+      // Transport failure (offline, DNS, CORS, etc.).
+      throw new ApiError('No connection', {
+        status: 0,
+        code: ERROR_STATE.NETWORK,
+      });
     }
 
-    if (error && (error.name === 'AbortError' || error.name === 'TimeoutError')) {
-      throw new NetworkError('No connection')
+    // Non-JSON responses (e.g. 204 No Content) are handled by callers.
+    const contentType = res.headers.get('content-type') || '';
+    const isJson = contentType.includes('application/json');
+
+    let body;
+    if (isJson) {
+      body = await res.json();
+    } else {
+      body = await res.text();
     }
 
-    if (error instanceof TypeError) {
-      throw new NetworkError('No connection')
+    if (!res.ok) {
+      const err = new ApiError(
+        (body && body.error) || `Request failed (${res.status})`,
+        {
+          status: res.status,
+          code: body && body.error ? body.error : String(res.status),
+          retryAfter: res.headers.get('retry-after'),
+          details: body && body.details ? body.details : undefined,
+        }
+      );
+      throw err;
     }
 
-    throw error
-  } finally {
-    globalThis.clearTimeout(timeoutId)
-    if (options.signal) {
-      options.signal.removeEventListener('abort', abortListener)
-    }
+    return body;
   }
+
+  return {
+    get: (path, opts = {}) => request(path, { ...opts, method: 'GET' }),
+    post: (path, body, opts = {}) =>
+      request(path, {
+        ...opts,
+        method: 'POST',
+        body: body !== undefined ? JSON.stringify(body) : undefined,
+      }),
+    put: (path, body, opts = {}) =>
+      request(path, {
+        ...opts,
+        method: 'PUT',
+        body: body !== undefined ? JSON.stringify(body) : undefined,
+      }),
+    del: (path, opts = {}) => request(path, { ...opts, method: 'DELETE' }),
+    mapErrorToState,
+    ERROR_STATE,
+  };
 }
+
+export const createApiClient = createClient;

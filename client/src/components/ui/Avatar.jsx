@@ -1,18 +1,43 @@
-import React from 'react'
+import React from 'react';
 
-/* eslint-disable react-refresh/only-export-components */
-const gradients = ['bg-gradient-avatar-lavender', 'bg-gradient-avatar-mint']
-const sizes = { sm: 'h-10 w-10 text-body-md', md: 'h-12 w-12 text-subhead-lg', lg: 'h-[72px] w-[72px] text-headline-md' }
+const SIZE_MAP = {
+  sm: 'w-12 h-12 text-xl',
+  md: 'w-[52px] h-[52px] text-2xl',
+  lg: 'w-20 h-20 text-4xl',
+  xl: 'w-24 h-24 text-[44px]',
+};
 
-export function avatarGradient(name = '') {
-  const hash = [...name].reduce((total, character) => ((total * 31) + character.charCodeAt(0)) >>> 0, 7)
-  return gradients[hash % gradients.length]
-}
+export function Avatar({
+  emoji = '✨',
+  gradient = 'from-primary-fixed to-secondary-fixed',
+  size = 'sm',
+  online = false,
+  unread = false,
+  verified = false,
+  label,
+  className = '',
+}) {
+  const sizeClass = SIZE_MAP[size] || SIZE_MAP.sm;
 
-export default function Avatar({ name = '', emoji, src, status, size = 'md', className = '' }) {
-  const initial = name.trim().charAt(0).toUpperCase() || '♡'
-  return <span className={`relative inline-flex shrink-0 items-center justify-center overflow-hidden rounded-full font-extrabold text-on-primary ${avatarGradient(name)} ${sizes[size] ?? sizes.md} ${className}`}>
-    {src ? <img src={src} alt={name} className="h-full w-full object-cover" /> : <span aria-hidden="true">{emoji || initial}</span>}
-    {status && <span aria-label={status} className={`absolute bottom-0 right-0 h-3 w-3 rounded-full border-2 border-surface ${status === 'online' ? 'bg-tertiary' : status === 'pending' ? 'bg-secondary' : 'bg-outline'}`} />}
-  </span>
+  return (
+    <div
+      className={`relative rounded-full flex items-center justify-center flex-shrink-0 bg-gradient-to-tr ${gradient} shadow-sm select-none ${sizeClass} ${className}`}
+      aria-label={label}
+    >
+      <span className="leading-none select-none">{emoji}</span>
+      {online && (
+        <span className="absolute bottom-0 right-0 w-3 h-3 bg-[#7DD3B0] rounded-full border-2 border-surface-container-lowest" />
+      )}
+      {unread && (
+        <span className="absolute top-0 right-0 w-3 h-3 bg-primary rounded-full ring-2 ring-surface-container-lowest shadow-sm" />
+      )}
+      {verified && (
+        <span className="absolute bottom-1 right-1 w-5 h-5 rounded-full bg-tertiary-container text-on-tertiary flex items-center justify-center shadow-sm">
+          <span className="material-symbols-outlined text-[12px] material-symbols-filled">
+            verified
+          </span>
+        </span>
+      )}
+    </div>
+  );
 }

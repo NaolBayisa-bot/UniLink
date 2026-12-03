@@ -1,0 +1,8 @@
+{
+  "name": "Unilink",
+  "description": "Meet people from your campus — a playful, privacy-first Telegram Mini App for university students.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
