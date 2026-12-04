@@ -13,11 +13,59 @@ from flask import Blueprint, jsonify, g, request
 from psycopg.errors import UniqueViolation
 
 from app.auth.decorators import require_auth
-from app.db.query import execute, fetch_one, transaction
+from app.db.query import execute, fetch_all, fetch_one, transaction
 
 like = Blueprint("like", __name__)
 
 OPPOSITE_GENDER = {"male": "female", "female": "male"}
+
+
+@like.get("/likes/received")
+@require_auth
+def list_received_likes():
+    """List active users who liked the caller and have not matched them yet.
+
+    Only the other user's public id and nickname are exposed. Blocks in either
+    direction and active matches are omitted.
+    """
+    rows = fetch_all(
+        """
+        SELECT u.id, u.nickname, l.created_at AS liked_at
+        FROM likes l
+        JOIN users u ON u.id = l.from_user_id
+        WHERE l.to_user_id = %(me)s::uuid
+          AND u.status = 'active'
+          AND u.nickname IS NOT NULL
+          AND NOT EXISTS (
+              SELECT 1 FROM blocks b
+              WHERE (b.blocker_id = %(me)s::uuid AND b.blocked_id = u.id)
+                 OR (b.blocked_id = %(me)s::uuid AND b.blocker_id = u.id)
+          )
+          AND NOT EXISTS (
+              SELECT 1 FROM reports r
+              WHERE r.reporter_id = %(me)s::uuid AND r.reported_id = u.id
+          )
+          AND NOT EXISTS (
+              SELECT 1 FROM matches m
+              WHERE least(m.user_a_id, m.user_b_id) = least(%(me)s::uuid, u.id)
+                AND greatest(m.user_a_id, m.user_b_id) = greatest(%(me)s::uuid, u.id)
+                AND m.unmatched_at IS NULL
+          )
+        ORDER BY l.created_at DESC
+        """,
+        {"me": g.user_id},
+    )
+
+    return jsonify(
+        [
+            {
+                "id": str(row["id"]),
+                "nickname": row["nickname"],
+                "liked_at": row["liked_at"].isoformat() if row["liked_at"] else None,
+            }
+            for row in rows
+        ]
+    ), 200
 
 
 @like.post("/like")

@@ -18,6 +18,8 @@ from app.routes.match import match
 from app.routes.safety import safety
 from app.routes.health import health
 from app.routes.admin import admin
+from app.routes.photo import photo
+from app.services.cloudinary_service import configure_cloudinary
 
 
 def create_app(test_config=None):
@@ -45,6 +47,9 @@ def create_app(test_config=None):
         JWT_SECRET=Config.JWT_SECRET,
         JWT_EXPIRES_MINUTES=Config.JWT_EXPIRES_MINUTES,
         TELEGRAM_BOT_TOKEN=Config.TELEGRAM_BOT_TOKEN,
+        CLOUDINARY_CLOUD_NAME=Config.CLOUDINARY_CLOUD_NAME,
+        CLOUDINARY_API_KEY=Config.CLOUDINARY_API_KEY,
+        CLOUDINARY_API_SECRET=Config.CLOUDINARY_API_SECRET,
         DEV_AUTH_ENABLED=Config.DEV_AUTH_ENABLED,
         CORS_ORIGINS=Config.CORS_ORIGINS,
     )
@@ -52,6 +57,8 @@ def create_app(test_config=None):
     # Apply test overrides on top (tests can replace DATABASE_URL, etc.).
     if test_config:
         app.config.from_mapping(test_config)
+
+    configure_cloudinary(app.config)
 
     # Enable CORS using CORS_ORIGINS split on commas. Never the wildcard "*".
     cors_origins = [
@@ -74,5 +81,6 @@ def create_app(test_config=None):
     app.register_blueprint(safety)
     app.register_blueprint(health)
     app.register_blueprint(admin)
+    app.register_blueprint(photo)
 
     return app

@@ -16,7 +16,8 @@ class Config:
     """Configuration read from environment variables.
 
     Required (missing or empty => RuntimeError at startup):
-        DATABASE_URL, JWT_SECRET, TELEGRAM_BOT_TOKEN
+        DATABASE_URL, JWT_SECRET, TELEGRAM_BOT_TOKEN, CLOUDINARY_CLOUD_NAME,
+        CLOUDINARY_API_KEY, CLOUDINARY_API_SECRET
 
     Optional with defaults:
         JWT_EXPIRES_MINUTES -> 60
@@ -30,6 +31,9 @@ class Config:
     DATABASE_URL = os.environ.get("DATABASE_URL", "")
     JWT_SECRET = os.environ.get("JWT_SECRET", "")
     TELEGRAM_BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "")
+    CLOUDINARY_CLOUD_NAME = os.environ.get("CLOUDINARY_CLOUD_NAME", "")
+    CLOUDINARY_API_KEY = os.environ.get("CLOUDINARY_API_KEY", "")
+    CLOUDINARY_API_SECRET = os.environ.get("CLOUDINARY_API_SECRET", "")
     DEV_AUTH_ENABLED = os.environ.get("DEV_AUTH_ENABLED", "false").lower() in {
         "1", "true", "yes",
     }
@@ -51,7 +55,11 @@ class Config:
         Raises:
             RuntimeError: Listing every missing/empty required variable name.
         """
-        required = ("DATABASE_URL", "JWT_SECRET", "TELEGRAM_BOT_TOKEN")
+        required = (
+            "DATABASE_URL", "JWT_SECRET", "TELEGRAM_BOT_TOKEN",
+            "CLOUDINARY_CLOUD_NAME", "CLOUDINARY_API_KEY",
+            "CLOUDINARY_API_SECRET",
+        )
         missing = [name for name in required if not getattr(cls, name)]
         if missing:
             raise RuntimeError(

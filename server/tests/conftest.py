@@ -1,12 +1,19 @@
 """Pytest fixtures for the test database and Flask test client."""
 
 import pathlib
+import os
 import subprocess
 import sys
 import time
 
 import pytest
 from psycopg.rows import dict_row
+
+# Tests must be able to construct the app without real Cloudinary credentials.
+# These dummy values are never used for API calls by the test suite.
+os.environ.setdefault("CLOUDINARY_CLOUD_NAME", "test-cloud")
+os.environ.setdefault("CLOUDINARY_API_KEY", "test-api-key")
+os.environ.setdefault("CLOUDINARY_API_SECRET", "test-api-secret")
 
 from app import create_app
 from app.config import Config

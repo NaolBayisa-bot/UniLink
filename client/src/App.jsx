@@ -1,4 +1,7 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { useAppData } from './app/hooks/useAppData.js';
+import { toProfile } from './app/data/mappers.js';
+import { useToast } from './app/providers/toast-provider.jsx';
 import { MatchCelebration } from './components/features/MatchCelebration.jsx';
 import { TabBar } from './components/TabBar.jsx';
 import { Toast } from './components/ui/Toast.jsx';
@@ -6,14 +9,11 @@ import { SessionProvider, useSession } from './app/providers/session-provider.js
 import { TelegramProvider } from './app/providers/telegram-provider.jsx';
 import { ToastProvider } from './app/providers/toast-provider.jsx';
 import { getMatchContactState } from './data/uiOptions.js';
-import {
-  getInitialColorScheme,
-  initTelegramApp,
-} from './lib/telegram.js';
 import { DiscoverScreen } from './screens/DiscoverScreen.jsx';
 import { EditDetailsScreen } from './screens/EditDetailsScreen.jsx';
 import { MatchDetailScreen } from './screens/MatchDetailScreen.jsx';
 import { MatchesScreen } from './screens/MatchesScreen.jsx';
+import { LikesScreen } from './screens/LikesScreen.jsx';
 import { OnboardingWizard } from './screens/OnboardingWizard.jsx';
 import { ProfileScreen } from './screens/ProfileScreen.jsx';
 import { SplashScreen } from './screens/SplashScreen.jsx';
@@ -23,37 +23,6 @@ import {
   OpenInTelegramState,
   SessionExpiredState,
 } from './screens/SystemStates.jsx';
-
-function toProfile(me, previous = {}) {
-  return {
-    ...previous,
-    nickname: me.nickname || '',
-    gender: me.gender || '',
-    realName: me.real_name || '',
-    department: me.department || '',
-    classYear: previous.classYear || '',
-    emoji: previous.emoji || '✨',
-    telegramUsername: me.telegram_username || '',
-    hasPublicUsername: Boolean(me.telegram_username),
-  };
-}
-
-function toMatch(row) {
-  const timestamp = row.matched_at ? Date.parse(row.matched_at) : 0;
-  return {
-    id: row.match_id,
-    otherUserId: row.other_user.id,
-    nickname: row.other_user.nickname,
-    emoji: '✨',
-    avatarGradient: 'from-primary-fixed to-secondary-fixed',
-    matchedTimestamp: Number.isNaN(timestamp) ? 0 : timestamp,
-    matchedLabel: 'Matched recently',
-    unread: false,
-    myContactShared: row.i_shared_contact,
-    theirContactShared: row.they_shared_contact,
-    hasPublicUsername: false,
-  };
-}
 
 // Internal page component that wraps session + telegram + toast providers.
 function AppShell() {
@@ -68,43 +37,11 @@ function AppShell() {
 
   // --- Data state (from API) ---
   const [profile, setProfile] = useState(null);
-  const [candidates, setCandidates] = useState([]);
   const [isRefreshing, setIsRefreshing] = useState(false);
-
-  const [matches, setMatches] = useState([]);
-  const [celebrationMatch, setCelebrationMatch] = useState(null);
-  const [toast, setToast] = useState(null);
+  const { toast, show: showToast } = useToast();
   const [isOffline, setIsOffline] = useState(
     typeof navigator !== 'undefined' ? !navigator.onLine : false
   );
-  const [colorScheme, setColorScheme] = useState(getInitialColorScheme);
-
-  const toastTimerRef = useRef(null);
-
-  const showToast = useCallback((message, icon = 'check_circle') => {
-    if (toastTimerRef.current) {
-      clearTimeout(toastTimerRef.current);
-    }
-    setToast({ message, icon });
-    toastTimerRef.current = setTimeout(() => {
-      setToast(null);
-    }, 2400);
-  }, []);
-
-  // --- Telegram + theme init ---
-  useEffect(() => {
-    const cleanup = initTelegramApp((nextScheme) => {
-      setColorScheme(nextScheme);
-    });
-    return cleanup;
-  }, []);
-
-  useEffect(() => {
-    if (typeof document !== 'undefined') {
-      document.documentElement.classList.toggle('dark', colorScheme === 'dark');
-    }
-  }, [colorScheme]);
-
   // --- Network detection ---
   useEffect(() => {
     const handleOnline = () => setIsOffline(false);
@@ -116,29 +53,6 @@ function AppShell() {
       window.removeEventListener('offline', handleOffline);
     };
   }, []);
-
-  const loadMatches = useCallback(async () => {
-    const rows = await api.matches.getMatches();
-    const nextMatches = rows.map(toMatch);
-    setMatches(nextMatches);
-    return nextMatches;
-  }, [api]);
-
-  const loadCandidates = useCallback(async () => {
-    const rows = await api.browse.getBrowse();
-    const nextCandidates = rows.map((candidate) => ({
-      id: candidate.id,
-      nickname: candidate.nickname,
-      emoji: '✨',
-      avatarGradient: 'from-primary-fixed to-secondary-fixed',
-      subtitle: candidate.created_at ? 'Joined recently' : '',
-      isNew: false,
-      online: false,
-      liked: false,
-    }));
-    setCandidates(nextCandidates);
-    return nextCandidates;
-  }, [api]);
 
   const handleAuthError = useCallback((err) => {
     if (err?.status === 401) {
@@ -154,6 +68,19 @@ function AppShell() {
     showToast(err?.message || 'Could not connect to UniLink', 'error');
   }, [logout, showToast]);
 
+  const [celebrationMatch, setCelebrationMatch] = useState(null);
+  const appData = useAppData({
+    api,
+    onError: handleAuthError,
+    onToast: showToast,
+    onMatch: setCelebrationMatch,
+  });
+  const {
+    candidates, matches, receivedLikes, isLoadingLikes, likingUserId,
+    loadCandidates, loadMatches, loadReceivedLikes,
+    handleLikeCandidate, handleLikeBack, openMatchDetail, shareContact, removeMatch,
+  } = appData;
+
   useEffect(() => {
     if (!token) return undefined;
     let active = true;
@@ -165,7 +92,11 @@ function AppShell() {
         updateUser(me);
         if (me.profile_complete) {
           setRoute('main');
-          const results = await Promise.allSettled([loadCandidates(), loadMatches()]);
+          const results = await Promise.allSettled([
+            loadCandidates(),
+            loadMatches(),
+            loadReceivedLikes(),
+          ]);
           if (active && results.some((result) => result.status === 'rejected')) {
             const failure = results.find((result) => result.status === 'rejected');
             handleAuthError(failure.reason);
@@ -179,7 +110,15 @@ function AppShell() {
     };
     loadAccount();
     return () => { active = false; };
-  }, [token, api, updateUser, loadCandidates, loadMatches, handleAuthError]);
+  }, [token, api, updateUser, loadCandidates, loadMatches, loadReceivedLikes, handleAuthError]);
+
+  useEffect(() => {
+    if (!token || route !== 'main') return undefined;
+    const intervalId = setInterval(() => {
+      loadReceivedLikes().catch(handleAuthError);
+    }, 30_000);
+    return () => clearInterval(intervalId);
+  }, [token, route, loadReceivedLikes, handleAuthError]);
 
   // --- Login handler (Telegram initData) ---
   const handleTelegramLogin = useCallback(async () => {
@@ -226,42 +165,6 @@ function AppShell() {
     [matches, selectedMatchId]
   );
 
-  const handleLikeCandidate = useCallback(async (candidate) => {
-    // Optimistic update
-    setCandidates((prev) =>
-      prev.map((c) => (c.id === candidate.id ? { ...c, liked: true } : c))
-    );
-
-    try {
-      const data = await api.likes.likeUser(candidate.id);
-
-      if (data.matched) {
-        const matchedProfile = {
-          id: data.match_id,
-          otherUserId: candidate.id,
-          nickname: candidate.nickname,
-          emoji: candidate.emoji,
-          avatarGradient: candidate.avatarGradient,
-          matchedTimestamp: Date.now(),
-          matchedLabel: 'Matched recently',
-          unread: true,
-          myContactShared: false,
-          theirContactShared: false,
-          hasPublicUsername: false,
-        };
-        setMatches((prev) => [matchedProfile, ...prev.filter((match) => match.id !== data.match_id)]);
-        setCelebrationMatch(matchedProfile);
-        loadMatches().catch(handleAuthError);
-      }
-    } catch (err) {
-      // Revert optimistic like on failure
-      setCandidates((prev) =>
-        prev.map((c) => (c.id === candidate.id ? { ...c, liked: false } : c))
-      );
-      handleAuthError(err);
-    }
-  }, [api, loadMatches, handleAuthError]);
-
   const handleRefreshDiscover = useCallback(async () => {
     if (isRefreshing) return;
     setIsRefreshing(true);
@@ -275,83 +178,19 @@ function AppShell() {
     }
   }, [loadCandidates, isRefreshing, showToast, handleAuthError]);
 
-  const handleOpenMatchDetail = useCallback(async (matchId) => {
-    setMatches((prev) =>
-      prev.map((m) => (m.id === matchId ? { ...m, unread: false } : m))
-    );
+  const handleOpenMatchDetail = useCallback((matchId) => {
     setSelectedMatchId(matchId);
     setRoute('match_detail');
-    try {
-      const profileData = await api.matches.getMatchProfile(matchId);
-      setMatches((prev) => prev.map((m) => m.id === matchId ? {
-        ...m,
-        gender: profileData.gender,
-        realName: profileData.real_name,
-        department: profileData.department,
-        myContactShared: profileData.i_shared_contact,
-        telegramUsername: profileData.telegram_username || '',
-        hasPublicUsername: Boolean(profileData.telegram_username) || !profileData.contact_unavailable,
-      } : m));
-    } catch (err) {
-      handleAuthError(err);
-    }
-  }, [api, handleAuthError]);
-
-  const handleShareContact = useCallback(async (matchId) => {
-    try {
-      const match = matches.find((item) => item.id === matchId);
-      const result = await api.matches.shareContact(matchId);
-      let contactProfile = {};
-      if (result.they_shared_contact) {
-        contactProfile = await api.matches.getMatchProfile(matchId);
-      }
-      setMatches((prev) => prev.map((item) => item.id === matchId ? {
-        ...item,
-        myContactShared: true,
-        theirContactShared: result.they_shared_contact,
-        telegramUsername: contactProfile.telegram_username || '',
-        hasPublicUsername: !contactProfile.contact_unavailable,
-        realName: contactProfile.real_name || item.realName,
-        department: contactProfile.department || item.department,
-      } : item));
-      showToast(
-        result.they_shared_contact
-          ? `Contact unlocked with ${match?.nickname || 'your match'}!`
-          : `Shared! Waiting for ${match?.nickname || 'your match'}`,
-        result.they_shared_contact ? 'lock_open' : 'schedule',
-      );
-    } catch (err) {
-      handleAuthError(err);
-    }
-  }, [api, matches, handleAuthError, showToast]);
+    openMatchDetail(matchId);
+  }, [openMatchDetail]);
 
   const handleRemoveMatch = useCallback(async (matchId, action, reason) => {
-    const match = matches.find((item) => item.id === matchId);
-    if (!match) return;
-    try {
-      if (action === 'unmatch') {
-        await api.safety.unmatch(matchId);
-      } else if (action === 'block') {
-        await api.safety.blockUser(match.otherUserId);
-      } else if (action === 'report') {
-        await api.safety.reportUser(match.otherUserId, reason);
-      }
-    } catch (err) {
-      handleAuthError(err);
-      return;
-    }
-    setMatches((prev) => prev.filter((m) => m.id !== matchId));
+    const removed = await removeMatch(matchId, action, reason);
+    if (!removed) return;
     setSelectedMatchId(null);
     setRoute('main');
     setActiveTab('matches');
-    const messages = {
-      unmatch: ['Match removed', 'heart_broken'],
-      block: ['User blocked', 'block'],
-      report: ['Report sent safely', 'verified_user'],
-    };
-    const [message, icon] = messages[action];
-    showToast(message, icon);
-  }, [api, matches, handleAuthError, showToast]);
+  }, [removeMatch]);
 
   // System states take precedence if active
   if (isOffline || route === 'offline') {
@@ -367,7 +206,11 @@ function AppShell() {
                 setRoute('splash');
               } else {
                 setRoute('main');
-                Promise.allSettled([loadCandidates(), loadMatches()]).then((results) => {
+                Promise.allSettled([
+                  loadCandidates(),
+                  loadMatches(),
+                  loadReceivedLikes(),
+                ]).then((results) => {
                   const failure = results.find((result) => result.status === 'rejected');
                   if (failure) handleAuthError(failure.reason);
                 });
@@ -448,7 +291,11 @@ function AppShell() {
           updateUser(saved);
           setRoute('main');
           setActiveTab('discover');
-          const results = await Promise.allSettled([loadCandidates(), loadMatches()]);
+          const results = await Promise.allSettled([
+            loadCandidates(),
+            loadMatches(),
+            loadReceivedLikes(),
+          ]);
           const failure = results.find((result) => result.status === 'rejected');
           if (failure) handleAuthError(failure.reason);
         }}
@@ -467,7 +314,7 @@ function AppShell() {
             setRoute('main');
             setActiveTab('matches');
           }}
-          onShareContact={handleShareContact}
+          onShareContact={shareContact}
           onUnmatch={(id) => handleRemoveMatch(id, 'unmatch')}
           onBlock={(id) => handleRemoveMatch(id, 'block')}
           onReport={(id, reason) => handleRemoveMatch(id, 'report', reason)}
@@ -514,7 +361,7 @@ function AppShell() {
     );
   }
 
-  // Main 3-Tab Shell (Discover, Matches, Profile)
+  // Main navigation shell (Discover, Likes, Matches, Profile)
   return (
     <div className="w-full max-w-[390px] mx-auto min-h-screen bg-surface flex flex-col relative">
       <Toast toast={toast} />
@@ -531,6 +378,16 @@ function AppShell() {
             isRefreshing={isRefreshing}
             onLikeCandidate={handleLikeCandidate}
             onRefresh={handleRefreshDiscover}
+          />
+        )}
+
+        {activeTab === 'likes' && (
+          <LikesScreen
+            likes={receivedLikes}
+            isLoading={isLoadingLikes}
+            likingUserId={likingUserId}
+            onLikeBack={handleLikeBack}
+            onRefresh={() => loadReceivedLikes().catch(handleAuthError)}
           />
         )}
 
@@ -560,8 +417,10 @@ function AppShell() {
         onSelectTab={(tab) => {
           setActiveTab(tab);
           setRoute('main');
+          if (tab === 'likes') loadReceivedLikes().catch(handleAuthError);
         }}
         hasMatchNotification={hasMatchNotification}
+        receivedLikeCount={receivedLikes.length}
       />
 
       {/* Match Celebration Fullscreen Overlay */}
