@@ -70,4 +70,23 @@ vulnerability.
   other party's shared username until the match is unmatched.
 - **Users can screenshot anything they see.** The app cannot control what a
   recipient does with data after it is rendered.
-- **Photos are not in v1.** No image upload, storage, or moderation exists yet.
+- **Photo upload limits are client-side only.** The signed upload parameters do
+  not enforce a maximum file size or verify that an image came from a live
+  camera.
+
+## Signed photo uploads
+
+The authenticated `POST /photo/upload-signature` route returns the Cloudinary
+upload URL and form parameters scoped to the caller's private folder. The client
+must submit `file`, `api_key`, `timestamp`, `signature`, `folder`, `type`, and
+`allowed_formats` as multipart form fields, using the returned values. The
+signature covers the timestamp, folder, type, and allowed formats; changing
+them invalidates the signature. The API secret must remain server-side.
+
+After upload, `POST /photo/confirm` accepts only a public ID matching the
+authenticated caller's exact folder and a restricted filename pattern. This
+regex check is the key ownership control: a client-supplied ID alone does not
+prove ownership, and checking the caller-specific prefix prevents attaching
+another user's asset. The route then confirms the authenticated asset exists
+before saving the ID. Replacing an asset deletes the previous one on a
+best-effort basis.

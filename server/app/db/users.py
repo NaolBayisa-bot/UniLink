@@ -73,6 +73,36 @@ def update_own_profile(user_id, nickname=None, real_name=None, department=None, 
     return fetch_one(sql, tuple(params))
 
 
+def set_own_photo(user_id, public_id):
+    """Set the caller's photo and return the previous private asset id.
+
+    The old value is captured while the user's row is locked, in the same
+    statement that updates it, so replacement cleanup targets the correct
+    previous asset.
+    """
+    row = fetch_one(
+        """
+        WITH previous AS MATERIALIZED (
+            SELECT photo_public_id
+            FROM users
+            WHERE id = %s::uuid
+            FOR UPDATE
+        ), updated AS (
+            UPDATE users
+            SET photo_public_id = %s
+            WHERE id = %s::uuid
+              AND EXISTS (SELECT 1 FROM previous)
+            RETURNING id
+        )
+        SELECT previous.photo_public_id
+        FROM previous
+        JOIN updated ON true
+        """,
+        (user_id, public_id, user_id),
+    )
+    return row["photo_public_id"] if row is not None else None
+
+
 def get_public_profile(user_id):
     """Return only the public fields of a user: id, nickname, created_at."""
     row = fetch_one(
